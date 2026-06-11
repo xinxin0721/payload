@@ -307,6 +307,7 @@ export const updateDocument = async <
         // publishing a single locale
         currentDoc = await payload.db.findOne<DataFromCollectionSlug<TSlug>>({
           collection: collectionConfig.slug,
+          locale: 'all',
           req,
           where: { id: { equals: id } },
         })

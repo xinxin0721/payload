@@ -148,7 +148,7 @@ export const updateOperation = async <
     const globalVersionResult = await getLatestGlobalVersion({
       slug,
       config: globalConfig,
-      locale: locale!,
+      locale: hasLocalizeStatusEnabled(globalConfig) ? 'all' : locale!,
       payload,
       req,
       where: query,
@@ -295,6 +295,7 @@ export const updateOperation = async <
         } else if (!isSavingDraft) {
           // publishing a single locale
           currentGlobal = await payload.db.findGlobal({
+            locale: 'all',
             slug: globalConfig.slug,
             req,
             where: query,

@@ -30,6 +30,8 @@ import {
   draftWithUploadCollectionSlug,
   localizedCollectionSlug,
   localizedGlobalSlug,
+  localizedStatusCollectionSlug,
+  localizedStatusGlobalSlug,
   versionCollectionSlug,
 } from './slugs.js'
 
@@ -4438,6 +4440,348 @@ describe('Versions', () => {
         const latestVersion = versions[0].version
         expect(latestVersion.title.es).toBeFalsy()
         expect(latestVersion.title.en).toStrictEqual('New eng')
+      })
+    })
+  })
+
+  describe('Localized Status', () => {
+    describe('Collections', () => {
+      const createdIDs: (number | string)[] = []
+
+      afterEach(async () => {
+        for (const id of createdIDs) {
+          await payload.delete({ collection: localizedStatusCollectionSlug, id })
+        }
+        createdIDs.length = 0
+      })
+
+      it('should only update the specified locale _status when publishing a single locale', async () => {
+        const draft = await payload.create({
+          collection: localizedStatusCollectionSlug,
+          data: {
+            text: 'English draft',
+          },
+          draft: true,
+          locale: 'en',
+        })
+
+        createdIDs.push(draft.id)
+
+        await payload.update({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          data: {
+            text: 'German draft',
+          },
+          draft: true,
+          locale: 'de',
+        })
+
+        await payload.update({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          data: {
+            _status: 'published',
+            text: 'German published',
+          },
+          draft: false,
+          locale: 'de',
+          publishSpecificLocale: 'de',
+        })
+
+        const doc = await payload.findByID({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          locale: 'all',
+        })
+
+        expect(doc._status.de).toStrictEqual('published')
+        expect(doc._status.en).toStrictEqual('draft')
+      })
+
+      it('should preserve other locale statuses on consecutive single-locale publishes', async () => {
+        const draft = await payload.create({
+          collection: localizedStatusCollectionSlug,
+          data: {
+            text: 'English draft',
+          },
+          draft: true,
+          locale: 'en',
+        })
+
+        createdIDs.push(draft.id)
+
+        await payload.update({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          data: {
+            text: 'German draft',
+          },
+          draft: true,
+          locale: 'de',
+        })
+
+        await payload.update({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          data: {
+            _status: 'published',
+            text: 'English published',
+          },
+          draft: false,
+          locale: 'en',
+          publishSpecificLocale: 'en',
+        })
+
+        const afterEN = await payload.findByID({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          locale: 'all',
+        })
+
+        expect(afterEN._status.en).toStrictEqual('published')
+        expect(afterEN._status.de).toStrictEqual('draft')
+        expect(afterEN._status.es).toStrictEqual('draft')
+
+        await payload.update({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          data: {
+            _status: 'published',
+            text: 'German published',
+          },
+          draft: false,
+          locale: 'de',
+          publishSpecificLocale: 'de',
+        })
+
+        const afterDE = await payload.findByID({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          locale: 'all',
+        })
+
+        expect(afterDE._status.en).toStrictEqual('published')
+        expect(afterDE._status.de).toStrictEqual('published')
+        expect(afterDE._status.es).toStrictEqual('draft')
+      })
+
+      it('should only unpublish the specified locale', async () => {
+        const doc = await payload.create({
+          collection: localizedStatusCollectionSlug,
+          data: {
+            _status: 'published',
+            text: 'English published',
+          },
+          locale: 'en',
+          publishAllLocales: true,
+        })
+
+        createdIDs.push(doc.id)
+
+        await payload.update({
+          id: doc.id,
+          collection: localizedStatusCollectionSlug,
+          data: {
+            _status: 'published',
+            text: 'German published',
+          },
+          locale: 'de',
+          publishAllLocales: true,
+        })
+
+        await payload.update({
+          id: doc.id,
+          collection: localizedStatusCollectionSlug,
+          data: {
+            _status: 'draft',
+          },
+          draft: true,
+          locale: 'de',
+        })
+
+        const result = await payload.findByID({
+          id: doc.id,
+          collection: localizedStatusCollectionSlug,
+          draft: true,
+          locale: 'all',
+        })
+
+        expect(result._status.de).toStrictEqual('draft')
+        expect(result._status.en).toStrictEqual('published')
+      })
+
+      it('should create correct version records reflecting per-locale statuses', async () => {
+        const draft = await payload.create({
+          collection: localizedStatusCollectionSlug,
+          data: {
+            text: 'English draft',
+          },
+          draft: true,
+          locale: 'en',
+        })
+
+        createdIDs.push(draft.id)
+
+        await payload.update({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          data: {
+            _status: 'published',
+            text: 'English published',
+          },
+          draft: false,
+          locale: 'en',
+          publishSpecificLocale: 'en',
+        })
+
+        await payload.update({
+          id: draft.id,
+          collection: localizedStatusCollectionSlug,
+          data: {
+            _status: 'published',
+            text: 'German published',
+          },
+          draft: false,
+          locale: 'de',
+          publishSpecificLocale: 'de',
+        })
+
+        const allVersions = await payload.findVersions({
+          collection: localizedStatusCollectionSlug,
+          locale: 'all',
+          where: {
+            parent: { equals: draft.id },
+            snapshot: { not_equals: true },
+          },
+          sort: '-updatedAt',
+        })
+
+        const latestVersion = allVersions.docs[0].version
+
+        expect(latestVersion._status.en).toStrictEqual('published')
+        expect(latestVersion._status.de).toStrictEqual('published')
+      })
+    })
+
+    describe('Globals', () => {
+      beforeEach(async () => {
+        await cleanupGlobal({ payload, globalSlug: localizedStatusGlobalSlug })
+        // Re-initialize the global as a fresh draft
+        await payload.updateGlobal({
+          slug: localizedStatusGlobalSlug,
+          data: {
+            _status: 'draft',
+            title: 'init',
+          },
+          draft: true,
+          locale: 'en',
+        })
+        // Ensure _status is draft for all locales (cleanupGlobal doesn't reset _status on MongoDB)
+        await payload.db.updateGlobal({
+          slug: localizedStatusGlobalSlug,
+          data: {
+            _status: { en: 'draft', es: 'draft', de: 'draft' },
+          },
+        })
+      })
+
+      afterEach(async () => {
+        await cleanupGlobal({ payload, globalSlug: localizedStatusGlobalSlug })
+      })
+
+      it('should only update the specified locale _status when publishing a single locale', async () => {
+        await payload.updateGlobal({
+          slug: localizedStatusGlobalSlug,
+          data: {
+            title: 'English draft',
+          },
+          draft: true,
+          locale: 'en',
+        })
+
+        await payload.updateGlobal({
+          slug: localizedStatusGlobalSlug,
+          data: {
+            title: 'German draft',
+          },
+          draft: true,
+          locale: 'de',
+        })
+
+        await payload.updateGlobal({
+          slug: localizedStatusGlobalSlug,
+          data: {
+            _status: 'published',
+            title: 'German published',
+          },
+          locale: 'de',
+          publishSpecificLocale: 'de',
+        })
+
+        const result = await payload.findGlobal({
+          slug: localizedStatusGlobalSlug,
+          locale: 'all',
+        })
+
+        expect(result._status.de).toStrictEqual('published')
+        expect(result._status.en).toStrictEqual('draft')
+      })
+
+      it('should preserve other locale statuses on consecutive single-locale publishes', async () => {
+        await payload.updateGlobal({
+          slug: localizedStatusGlobalSlug,
+          data: {
+            title: 'English draft',
+          },
+          draft: true,
+          locale: 'en',
+        })
+
+        await payload.updateGlobal({
+          slug: localizedStatusGlobalSlug,
+          data: {
+            title: 'German draft',
+          },
+          draft: true,
+          locale: 'de',
+        })
+
+        await payload.updateGlobal({
+          slug: localizedStatusGlobalSlug,
+          data: {
+            _status: 'published',
+            title: 'English published',
+          },
+          locale: 'en',
+          publishSpecificLocale: 'en',
+        })
+
+        const afterEN = await payload.findGlobal({
+          slug: localizedStatusGlobalSlug,
+          locale: 'all',
+        })
+
+        expect(afterEN._status.en).toStrictEqual('published')
+        expect(afterEN._status.de).toStrictEqual('draft')
+
+        await payload.updateGlobal({
+          slug: localizedStatusGlobalSlug,
+          data: {
+            _status: 'published',
+            title: 'German published',
+          },
+          locale: 'de',
+          publishSpecificLocale: 'de',
+        })
+
+        const afterDE = await payload.findGlobal({
+          slug: localizedStatusGlobalSlug,
+          locale: 'all',
+        })
+
+        expect(afterDE._status.en).toStrictEqual('published')
+        expect(afterDE._status.de).toStrictEqual('published')
       })
     })
   })

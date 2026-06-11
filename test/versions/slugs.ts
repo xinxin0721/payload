@@ -67,4 +67,8 @@ export const globalSlugs = [
 
 export const localizedCollectionSlug = 'localized-posts'
 
+export const localizedStatusCollectionSlug = 'localized-status-posts'
+
 export const localizedGlobalSlug = 'localized-global'
+
+export const localizedStatusGlobalSlug = 'localized-status-global'

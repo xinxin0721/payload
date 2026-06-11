@@ -18,6 +18,7 @@ import DraftWithMax from './collections/DraftsWithMax.js'
 import DraftsWithValidate from './collections/DraftsWithValidate.js'
 import ErrorOnUnpublish from './collections/ErrorOnUnpublish.js'
 import LocalizedPosts from './collections/Localized.js'
+import LocalizedStatusPosts from './collections/LocalizedStatus.js'
 import { DraftsWithUpload } from './collections/DraftsWithUpload.js'
 import { Media } from './collections/Media.js'
 import { Media2 } from './collections/Media2.js'
@@ -31,6 +32,7 @@ import DraftGlobal from './globals/Draft.js'
 import DraftUnlimitedGlobal from './globals/DraftUnlimited.js'
 import DraftWithMaxGlobal from './globals/DraftWithMax.js'
 import LocalizedGlobal from './globals/LocalizedGlobal.js'
+import LocalizedStatusGlobal from './globals/LocalizedStatusGlobal.js'
 import { MaxVersions } from './globals/MaxVersions.js'
 import SimpleDraftGlobal from './globals/SimpleDraft.js'
 import { seed } from './seed.js'
@@ -43,6 +45,9 @@ export default buildConfigWithDefaults({
     },
     // The autosave test uses this format in order to compare timestamps in the UI
     dateFormat: 'MMMM do yyyy, h:mm:ss a',
+  },
+  experimental: {
+    localizeStatus: true,
   },
   collections: [
     DisablePublish,
@@ -59,6 +64,7 @@ export default buildConfigWithDefaults({
     DraftsWithValidate,
     ErrorOnUnpublish,
     LocalizedPosts,
+    LocalizedStatusPosts,
     VersionPosts,
     CustomIDs,
     Diff,
@@ -74,6 +80,7 @@ export default buildConfigWithDefaults({
     DraftWithMaxGlobal,
     DisablePublishGlobal,
     LocalizedGlobal,
+    LocalizedStatusGlobal,
     MaxVersions,
     DraftUnlimitedGlobal,
     SimpleDraftGlobal,
