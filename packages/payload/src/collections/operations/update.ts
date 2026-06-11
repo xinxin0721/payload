@@ -351,6 +351,11 @@ export const updateOperation = async <
     return result
   } catch (error: unknown) {
     await killTransaction(args.req)
+    await unlinkTempFiles({
+      collectionConfig: args.collection.config,
+      config: args.req.payload.config,
+      req: args.req,
+    }).catch(() => {}) // swallow cleanup errors
     throw error
   }
 }

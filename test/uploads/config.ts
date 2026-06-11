@@ -14,6 +14,7 @@ import { FileMimeType } from './collections/FileMimeType/index.js'
 import { NoFilesRequired } from './collections/NoFilesRequired/index.js'
 import { RelationToNoFilesRequired } from './collections/RelationToNoFilesRequired/index.js'
 import { SimpleRelationshipCollection } from './collections/SimpleRelationship/index.js'
+import { UploadHookErrorCollection } from './collections/UploadHookError/index.js'
 import { Uploads1 } from './collections/Upload1/index.js'
 import { Uploads2 } from './collections/Upload2/index.js'
 import { seed } from './seed.js'
@@ -1054,6 +1055,7 @@ export default buildConfigWithDefaults({
     BulkUploadsCollection,
     BulkUploadsHookErrorCollection,
     SimpleRelationshipCollection,
+    UploadHookErrorCollection,
     FileMimeType,
     {
       slug: svgOnlySlug,

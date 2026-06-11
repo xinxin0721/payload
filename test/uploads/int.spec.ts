@@ -43,6 +43,7 @@ import {
   skipSafeFetchMediaSlug,
   svgOnlySlug,
   unstoredMediaSlug,
+  uploadHookErrorSlug,
   usersSlug,
 } from './shared.js'
 
@@ -1355,6 +1356,129 @@ describe('Collections - Uploads', () => {
       expect(doc.focalY).toEqual(50)
 
       await payload.delete({ collection: focalNoSizesSlug, id: doc.id })
+    })
+  })
+
+  describe('file processing failure recovery', () => {
+    it('should preserve old files and DB data when beforeChange hook throws during update', async () => {
+      const filePath = path.resolve(dirname, './image.png')
+      const file = await getFileByPath(filePath)
+      file.name = 'hook-error-test.png'
+
+      const doc = await payload.create({
+        collection: uploadHookErrorSlug,
+        data: { title: 'test' },
+        file,
+      })
+
+      const expectedPath = path.join(dirname, './media/upload-hook-error')
+      const originalFilename = doc.filename
+      const originalFocalX = doc.focalX
+      const originalFocalY = doc.focalY
+      const originalSizes = doc.sizes
+
+      // Verify initial files exist
+      expect(await fileExists(path.join(expectedPath, originalFilename))).toBe(true)
+
+      // Attempt update that triggers hook error (triggers reprocessing via focalPoint change)
+      await expect(
+        payload.update({
+          collection: uploadHookErrorSlug,
+          id: doc.id,
+          data: { failOnUpdate: true, focalX: 30, focalY: 70 },
+        }),
+      ).rejects.toThrow()
+
+      // Old files should still exist on disk
+      expect(await fileExists(path.join(expectedPath, originalFilename))).toBe(true)
+      if (originalSizes?.thumbnail?.filename) {
+        expect(
+          await fileExists(path.join(expectedPath, originalSizes.thumbnail.filename)),
+        ).toBe(true)
+      }
+
+      // DB data should be unchanged
+      const dbDoc = await payload.findByID({
+        collection: uploadHookErrorSlug,
+        id: doc.id,
+      })
+      expect(dbDoc.focalX).toEqual(originalFocalX)
+      expect(dbDoc.focalY).toEqual(originalFocalY)
+      expect(dbDoc.filename).toEqual(originalFilename)
+
+      await payload.delete({ collection: uploadHookErrorSlug, id: doc.id })
+    })
+
+    it('should allow successful update after a failed update', async () => {
+      const filePath = path.resolve(dirname, './image.png')
+      const file = await getFileByPath(filePath)
+      file.name = 'hook-error-recovery.png'
+
+      const doc = await payload.create({
+        collection: uploadHookErrorSlug,
+        data: { title: 'test' },
+        file,
+      })
+
+      // Attempt update that fails
+      await expect(
+        payload.update({
+          collection: uploadHookErrorSlug,
+          id: doc.id,
+          data: { failOnUpdate: true, focalX: 30, focalY: 70 },
+        }),
+      ).rejects.toThrow()
+
+      // Normal update should succeed
+      const updated = await payload.update({
+        collection: uploadHookErrorSlug,
+        id: doc.id,
+        data: { focalX: 25, focalY: 75 },
+      })
+
+      expect(updated.focalX).toEqual(25)
+      expect(updated.focalY).toEqual(75)
+
+      // Verify files exist
+      const expectedPath = path.join(dirname, './media/upload-hook-error')
+      expect(await fileExists(path.join(expectedPath, updated.filename))).toBe(true)
+
+      await payload.delete({ collection: uploadHookErrorSlug, id: doc.id })
+    })
+
+    it('should clean up orphaned size files when focalPoint changes successfully', async () => {
+      const filePath = path.resolve(dirname, './image.png')
+      const file = await getFileByPath(filePath)
+      file.name = 'orphan-cleanup-test.png'
+
+      const doc = await payload.create({
+        collection: uploadHookErrorSlug,
+        data: { title: 'test' },
+        file,
+      })
+
+      const expectedPath = path.join(dirname, './media/upload-hook-error')
+      const oldSizeFilename = doc.sizes?.thumbnail?.filename
+
+      // Update focalPoint (triggers reprocessing)
+      const updated = await payload.update({
+        collection: uploadHookErrorSlug,
+        id: doc.id,
+        data: { focalX: 30, focalY: 70 },
+      })
+
+      // New size file should exist
+      const newSizeFilename = updated.sizes?.thumbnail?.filename
+      if (newSizeFilename) {
+        expect(await fileExists(path.join(expectedPath, newSizeFilename))).toBe(true)
+      }
+
+      // If size filename changed, old size file should be cleaned up
+      if (oldSizeFilename && oldSizeFilename !== newSizeFilename) {
+        expect(await fileExists(path.join(expectedPath, oldSizeFilename))).toBe(false)
+      }
+
+      await payload.delete({ collection: uploadHookErrorSlug, id: doc.id })
     })
   })
 

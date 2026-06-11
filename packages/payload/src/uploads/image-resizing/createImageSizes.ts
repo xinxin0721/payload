@@ -1,7 +1,6 @@
 import type { Sharp, SharpOptions } from 'sharp'
 
 import { fileTypeFromBuffer } from 'file-type'
-import fs from 'fs/promises'
 
 import type { SanitizedCollectionConfig } from '../../collections/config/types.js'
 import type { SharpDependency } from '../../config/types.js'
@@ -9,7 +8,6 @@ import type { PayloadRequest } from '../../types/index.js'
 import type { WithMetadata } from '../optionallyAppendMetadata.js'
 import type { FileSize, FileSizes, FileToSave, FocalPoint, ProbedImageSize } from '../types.js'
 
-import { fileExists } from '../fileExists.js'
 import { optionallyAppendMetadata } from '../optionallyAppendMetadata.js'
 import { createImageSize } from './createImageSize.js'
 import { extractHeightFromImage } from './extractHeightFromImage.js'
@@ -266,14 +264,6 @@ export async function createImageSizes({
           })
 
       const imagePath = `${staticPath}/${imageNameWithDimensions}`
-
-      if (await fileExists(imagePath)) {
-        try {
-          await fs.unlink(imagePath)
-        } catch {
-          // Ignore unlink errors
-        }
-      }
 
       const { height, size, width } = bufferInfo
       sizes[imageResizeConfig.name] = createImageSize({

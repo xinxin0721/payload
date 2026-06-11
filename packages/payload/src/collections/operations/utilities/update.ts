@@ -29,7 +29,7 @@ import { afterRead } from '../../../fields/hooks/afterRead/index.js'
 import { beforeChange } from '../../../fields/hooks/beforeChange/index.js'
 import { beforeValidate } from '../../../fields/hooks/beforeValidate/index.js'
 import { deepCopyObjectSimple, getLatestCollectionVersion, saveVersion } from '../../../index.js'
-import { deleteAssociatedFiles } from '../../../uploads/deleteAssociatedFiles.js'
+import { deleteOrphanedFiles } from '../../../uploads/deleteOrphanedFiles.js'
 import { uploadFiles } from '../../../uploads/uploadFiles.js'
 import { checkDocumentLockStatus } from '../../../utilities/checkDocumentLockStatus.js'
 import {
@@ -165,27 +165,12 @@ export const updateDocument = async <
     })
   }
 
-  // /////////////////////////////////////
-  // Delete any associated files
-  // /////////////////////////////////////
-
   // When saving a draft on a document whose latest version is published, the file
   // referenced by docWithLocales is still actively used by the published main document.
   // Deleting it here would break the published document's file even though no publish
   // is happening. Only skip deletion in this case; when the latest version is already a
-  // draft, it is safe to delete the old draft file as it is being replaced.
+  // draft, it is safe to delete the old file as it is being replaced.
   const isDraftOverPublished = isSavingDraft && docWithLocales._status === 'published'
-
-  if (!isDraftOverPublished) {
-    await deleteAssociatedFiles({
-      collectionConfig,
-      config,
-      doc: docWithLocales,
-      files: filesToUpload,
-      overrideDelete: false,
-      req,
-    })
-  }
 
   // /////////////////////////////////////
   // beforeValidate - Fields
@@ -380,6 +365,16 @@ export const updateDocument = async <
       locale,
       req,
     })
+
+    // Delete orphaned files after successful DB update
+    if (!collectionConfig.upload?.disableLocalStorage && !isDraftOverPublished) {
+      await deleteOrphanedFiles({
+        collectionConfig,
+        config,
+        newDoc: dataToUpdate,
+        oldDoc: docWithLocales,
+      })
+    }
   }
 
   // /////////////////////////////////////
