@@ -2702,6 +2702,73 @@ describe('Queues - Payload', () => {
         expect(middleJobFinal).toBeNull()
       })
     })
+
+    it('should not run jobs with same concurrencyKey when two runJobs calls happen concurrently', async () => {
+      payload.config.jobs.deleteJobOnComplete = false
+
+      // Queue two jobs with the SAME concurrencyKey
+      const job1 = await payload.jobs.queue({
+        workflow: 'exclusiveConcurrency',
+        input: { resourceId: 'concurrent-test', delayMs: 200 },
+      })
+
+      const job2 = await payload.jobs.queue({
+        workflow: 'exclusiveConcurrency',
+        input: { resourceId: 'concurrent-test', delayMs: 200 },
+      })
+
+      expect(job1.concurrencyKey).toBe('exclusive:concurrent-test')
+      expect(job2.concurrencyKey).toBe('exclusive:concurrent-test')
+
+      // Fire two runJobs calls concurrently — simulating two workers picking up at the same time
+      const [resultA, resultB] = await Promise.all([
+        payload.jobs.run({ silent: true, limit: 10 }),
+        payload.jobs.run({ silent: true, limit: 10 }),
+      ])
+
+      // Exactly one job should have been processed across both calls
+      const completedInA = Object.values(resultA.jobStatus ?? {}).filter(
+        (r) => r.status === 'success',
+      ).length
+      const completedInB = Object.values(resultB.jobStatus ?? {}).filter(
+        (r) => r.status === 'success',
+      ).length
+
+      expect(completedInA + completedInB).toBe(1)
+
+      // Verify DB state: exactly one job completed, one still pending
+      const job1After = await payload.findByID({
+        collection: 'payload-jobs',
+        id: job1.id,
+      })
+      const job2After = await payload.findByID({
+        collection: 'payload-jobs',
+        id: job2.id,
+      })
+
+      const completedCount = [job1After, job2After].filter((j) => j.completedAt).length
+      const pendingCount = [job1After, job2After].filter(
+        (j) => !j.completedAt && !j.processing && !j.hasError,
+      ).length
+
+      expect(completedCount).toBe(1)
+      expect(pendingCount).toBe(1)
+
+      // Second run should complete the remaining job
+      await payload.jobs.run({ silent: true, limit: 10 })
+
+      const job1Final = await payload.findByID({
+        collection: 'payload-jobs',
+        id: job1.id,
+      })
+      const job2Final = await payload.findByID({
+        collection: 'payload-jobs',
+        id: job2.id,
+      })
+
+      expect(job1Final.completedAt).toBeDefined()
+      expect(job2Final.completedAt).toBeDefined()
+    })
   })
 
   describe('cron recovery', () => {

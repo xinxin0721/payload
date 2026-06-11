@@ -106,26 +106,67 @@ export const updateJobs: UpdateJobs = async function updateMany(
         result = doc ? [doc] : []
       }
     } else {
-      if (typeof limit === 'number' && limit > 0) {
-        const documentsToUpdate = await Model.find(
-          query,
-          {},
-          { ...findOptions, limit, projection: { _id: 1 }, sort },
-        )
-        if (documentsToUpdate.length === 0) {
+      const isClaim = data.processing === true
+
+      if (isClaim) {
+        // Atomic claim: findOneAndUpdate per doc with processing:false condition
+        // prevents concurrent runJobs calls from claiming the same job
+        if (typeof limit === 'number' && limit > 0) {
+          for (let i = 0; i < limit; i++) {
+            const doc = await Model.findOneAndUpdate(
+              { ...query, processing: false },
+              updateData,
+              { ...findOptions, sort },
+            )
+            if (doc) {
+              result.push(doc)
+            } else {
+              break
+            }
+          }
+        } else {
+          let doc: Job | null
+          while (
+            (doc = await Model.findOneAndUpdate(
+              { ...query, processing: false },
+              updateData,
+              { ...findOptions, sort },
+            ))
+          ) {
+            result.push(doc)
+          }
+        }
+
+        if (result.length === 0) {
+          return returning === false ? null : []
+        }
+
+        if (returning === false) {
+          return null
+        }
+      } else {
+        // Non-claiming batch update (e.g. releasing jobs, updating logs)
+        if (typeof limit === 'number' && limit > 0) {
+          const documentsToUpdate = await Model.find(
+            query,
+            {},
+            { ...findOptions, limit, projection: { _id: 1 }, sort },
+          )
+          if (documentsToUpdate.length === 0) {
+            return null
+          }
+
+          query = { _id: { $in: documentsToUpdate.map((doc) => doc._id) } }
+        }
+
+        await Model.updateMany(query, updateData, baseOptions)
+
+        if (returning === false) {
           return null
         }
 
-        query = { _id: { $in: documentsToUpdate.map((doc) => doc._id) } }
+        result = await Model.find(query, {}, { ...findOptions, sort })
       }
-
-      await Model.updateMany(query, updateData, baseOptions)
-
-      if (returning === false) {
-        return null
-      }
-
-      result = await Model.find(query, {}, { ...findOptions, sort })
     }
   } catch (error) {
     handleError({ collection: collectionConfig.slug, error, req })
