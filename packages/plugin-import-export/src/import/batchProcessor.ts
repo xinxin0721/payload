@@ -60,9 +60,15 @@ export interface ImportProcessOptions {
   matchField?: string
   /** Raw parsed rows before unflattening — used as originalData in hooks */
   originalDocs?: Record<string, unknown>[]
+  /** Parse-phase errors (rows that failed unflatten/transform) */
+  parseErrors?: ImportResult['errors']
   req: PayloadRequest
+  /** Pre-computed row numbers for each document (parallel to `docs`) */
+  rowNumbers?: number[]
   /** Total number of batches (pre-computed for hook args) */
   totalBatches?: number
+  /** Total row count from the source file (including parse-error rows) */
+  totalRows?: number
   user?: TypedUser
 }
 
@@ -136,6 +142,8 @@ type ProcessImportBatchOptions = {
   matchField: string | undefined
   options: { batchSize: number; defaultVersionStatus: 'draft' | 'published' }
   req: PayloadRequest
+  /** Pre-computed row numbers for documents in this batch */
+  rowNumbers?: number[]
   user?: TypedUser
 }
 
@@ -158,6 +166,7 @@ async function processImportBatch({
   matchField,
   options,
   req: reqFromArgs,
+  rowNumbers,
   user,
 }: ProcessImportBatchOptions): Promise<ImportBatchResult> {
   const result: ImportBatchResult = {
@@ -186,14 +195,15 @@ async function processImportBatch({
     ? req.payload.config.localization.defaultLocale
     : undefined
 
-  const startingRowNumber = batchIndex * options.batchSize
+  const batchStart = batchIndex * options.batchSize
 
   for (let i = 0; i < batch.length; i++) {
     const document = batch[i]
     if (!document) {
       continue
     }
-    const rowNumber = startingRowNumber + i + 1
+    // Use pre-computed row number if available, fall back to legacy calculation
+    const rowNumber = rowNumbers?.[batchStart + i] ?? (batchStart + i + 1)
 
     try {
       let savedDocument: Record<string, unknown> | undefined
@@ -619,8 +629,11 @@ export function createImportBatchProcessor(options: ImportBatchProcessorOptions 
       importMode,
       matchField,
       originalDocs: originalDocs,
+      parseErrors,
       req,
+      rowNumbers,
       totalBatches: totalBatchesFromOptions,
+      totalRows,
       user,
     } = processOptions
     const batches = createBatches(documents, processorOptions.batchSize)
@@ -629,7 +642,7 @@ export function createImportBatchProcessor(options: ImportBatchProcessorOptions 
     const result: ImportResult = {
       errors: [],
       imported: 0,
-      total: documents.length,
+      total: totalRows ?? documents.length,
       updated: 0,
     }
 
@@ -665,6 +678,7 @@ export function createImportBatchProcessor(options: ImportBatchProcessorOptions 
         matchField,
         options: processorOptions,
         req,
+        rowNumbers,
         user,
       })
 
@@ -693,14 +707,23 @@ export function createImportBatchProcessor(options: ImportBatchProcessorOptions 
         result.errors.push({
           doc: error.documentData,
           error: error.error,
-          index: error.rowNumber - 1, // Convert back to 0-indexed
+          index: error.rowNumber - 1,
+          rowNumber: error.rowNumber,
         })
       }
 
       if (hooks?.after) {
+        const batchHookErrors =
+          batchResult.failed.length > 0
+            ? batchResult.failed.map((e) => ({
+                doc: e.documentData,
+                error: e.error,
+                index: e.rowNumber - 1,
+                rowNumber: e.rowNumber,
+              }))
+            : []
         const batchHookResult: ImportResult = {
-          errors:
-            batchResult.failed.length > 0 ? result.errors.slice(-batchResult.failed.length) : [],
+          errors: batchHookErrors,
           imported: batchImported,
           total: batchToProcess.length,
           updated: batchUpdated,
@@ -714,6 +737,15 @@ export function createImportBatchProcessor(options: ImportBatchProcessorOptions 
           totalBatches,
         })
       }
+    }
+
+    // Merge parse-phase errors (rows that failed during unflatten/transform)
+    if (parseErrors && parseErrors.length > 0) {
+      for (const parseError of parseErrors) {
+        result.errors.push(parseError)
+      }
+      // Sort errors by rowNumber for consistent ordering
+      result.errors.sort((a, b) => a.rowNumber - b.rowNumber)
     }
 
     return result
