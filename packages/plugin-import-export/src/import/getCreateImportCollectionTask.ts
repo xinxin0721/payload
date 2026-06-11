@@ -113,7 +113,7 @@ export const getCreateCollectionImportTask = (
                 ? result.errors.map((e) => ({
                     data: e.doc,
                     error: e.error,
-                    row: e.index + 1,
+                    row: e.rowNumber,
                   }))
                 : undefined,
             issues: result.errors.length,
