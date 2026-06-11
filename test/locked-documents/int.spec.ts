@@ -674,4 +674,82 @@ describe('Locked documents', () => {
       id: page.id,
     })
   })
+
+  it('should allow owner to save own locked document with overrideLock=false', async () => {
+    const newPost = await payload.create({
+      collection: postsSlug,
+      data: {
+        text: 'owner post',
+      },
+    })
+
+    // Lock the document as the current user (user, not user2)
+    await payload.create({
+      collection: lockedDocumentCollection,
+      data: {
+        document: {
+          relationTo: 'posts',
+          value: newPost.id,
+        },
+        globalSlug: undefined,
+        user: {
+          relationTo: 'users',
+          value: user.id,
+        },
+      },
+    })
+
+    // Owner should be able to update their own locked document even with overrideLock=false
+    const updated = await payload.update({
+      collection: postsSlug,
+      data: {
+        text: 'updated by owner',
+      },
+      id: newPost.id,
+      overrideLock: false,
+    })
+
+    expect(updated.text).toEqual('updated by owner')
+  })
+
+  it('should allow owner to delete own locked document with overrideLock=false', async () => {
+    const newPost = await payload.create({
+      collection: postsSlug,
+      data: {
+        text: 'owner delete post',
+      },
+    })
+
+    // Lock the document as the current user
+    await payload.create({
+      collection: lockedDocumentCollection,
+      data: {
+        document: {
+          relationTo: 'posts',
+          value: newPost.id,
+        },
+        globalSlug: undefined,
+        user: {
+          relationTo: 'users',
+          value: user.id,
+        },
+      },
+    })
+
+    // Owner should be able to delete their own locked document
+    await payload.delete({
+      collection: postsSlug,
+      id: newPost.id,
+      overrideLock: false,
+    })
+
+    const findResult = await payload.find({
+      collection: postsSlug,
+      where: {
+        id: { equals: newPost.id },
+      },
+    })
+
+    expect(findResult.docs).toHaveLength(0)
+  })
 })
