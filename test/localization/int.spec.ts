@@ -4559,6 +4559,215 @@ describe('Localization', () => {
       expect(result2.totalDocs).toBe(1)
     })
   })
+
+  describe('localizeStatus - per-locale publish/draft status', () => {
+    it('should only update current locale status when publishing with publishSpecificLocale', async () => {
+      // Create a document with English content
+      const doc = await payload.create({
+        collection: allFieldsLocalizedSlug,
+        data: {
+          text: 'English content',
+        },
+        locale: defaultLocale,
+      })
+
+      // Add Spanish content
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          text: 'Contenido en español',
+        },
+        locale: spanishLocale,
+      })
+
+      // Publish only English locale
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          _status: 'published',
+        },
+        locale: defaultLocale,
+        publishSpecificLocale: defaultLocale,
+      })
+
+      // Fetch with locale=all to see all statuses
+      const docAllLocales = await payload.findByID({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        locale: 'all',
+      })
+
+      // English should be published, Spanish should remain draft
+      expect(docAllLocales._status[defaultLocale]).toBe('published')
+      expect(docAllLocales._status[spanishLocale]).toBe('draft')
+    })
+
+    it('should preserve other locales status when unpublishing current locale', async () => {
+      // Create and publish in both locales
+      const doc = await payload.create({
+        collection: allFieldsLocalizedSlug,
+        data: {
+          text: 'English content',
+        },
+        locale: defaultLocale,
+      })
+
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          text: 'Contenido en español',
+        },
+        locale: spanishLocale,
+      })
+
+      // Publish both locales
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          _status: 'published',
+        },
+        publishAllLocales: true,
+      })
+
+      // Verify both are published
+      const docPublished = await payload.findByID({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        locale: 'all',
+      })
+      expect(docPublished._status[defaultLocale]).toBe('published')
+      expect(docPublished._status[spanishLocale]).toBe('published')
+
+      // Unpublish only English locale (save as draft)
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          _status: 'draft',
+        },
+        locale: defaultLocale,
+        draft: true,
+      })
+
+      // Fetch with locale=all and draft=true to get latest version
+      const docAfterUnpublish = await payload.findByID({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        locale: 'all',
+        draft: true,
+      })
+
+      // English should be draft, Spanish should remain published
+      expect(docAfterUnpublish._status[defaultLocale]).toBe('draft')
+      expect(docAfterUnpublish._status[spanishLocale]).toBe('published')
+    })
+
+    it('should return per-locale status when querying with locale=all', async () => {
+      // Create a document
+      const doc = await payload.create({
+        collection: allFieldsLocalizedSlug,
+        data: {
+          text: 'English content',
+        },
+        locale: defaultLocale,
+      })
+
+      // Add Spanish content
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          text: 'Contenido en español',
+        },
+        locale: spanishLocale,
+      })
+
+      // Publish only Spanish
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          _status: 'published',
+        },
+        locale: spanishLocale,
+        publishSpecificLocale: spanishLocale,
+      })
+
+      // Query with locale=all
+      const docAllLocales = await payload.findByID({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        locale: 'all',
+      })
+
+      // Should return an object with per-locale statuses
+      expect(typeof docAllLocales._status).toBe('object')
+      expect(docAllLocales._status[defaultLocale]).toBe('draft')
+      expect(docAllLocales._status[spanishLocale]).toBe('published')
+    })
+
+    it('should only affect current locale when saving draft', async () => {
+      // Create and publish in both locales
+      const doc = await payload.create({
+        collection: allFieldsLocalizedSlug,
+        data: {
+          text: 'English content',
+        },
+        locale: defaultLocale,
+      })
+
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          text: 'Contenido en español',
+        },
+        locale: spanishLocale,
+      })
+
+      // Publish both locales
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          _status: 'published',
+        },
+        publishAllLocales: true,
+      })
+
+      // Save draft for English only
+      await payload.update({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        data: {
+          text: 'English content updated',
+          _status: 'draft',
+        },
+        locale: defaultLocale,
+        draft: true,
+      })
+
+      // Fetch with locale=all and draft=true to get latest version
+      const docAfterDraft = await payload.findByID({
+        id: doc.id,
+        collection: allFieldsLocalizedSlug,
+        locale: 'all',
+        draft: true,
+      })
+
+      // English should be draft, Spanish should remain published
+      expect(docAfterDraft._status[defaultLocale]).toBe('draft')
+      expect(docAfterDraft._status[spanishLocale]).toBe('published')
+
+      // Verify content
+      expect(docAfterDraft.text[defaultLocale]).toBe('English content updated')
+      expect(docAfterDraft.text[spanishLocale]).toBe('Contenido en español')
+    })
+  })
 })
 
 async function createLocalizedPost(data: {
