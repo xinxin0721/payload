@@ -5927,6 +5927,72 @@ describe('@payloadcms/plugin-import-export', () => {
         expect(completedImport.summary?.updated).toBe(0)
         expect(completedImport.summary?.issues).toBe(1)
       })
+
+      it('should import valid rows and skip rows with missing required id, reporting correct row numbers', async () => {
+        // CSV layout:
+        // Row 1 (header): id,title
+        // Row 2 (data[0]): valid-row-test-1, Good Page 1   -> should succeed
+        // Row 3 (data[1]): (empty id),       Bad ID Page   -> should fail (required id missing)
+        // Row 4 (data[2]): valid-row-test-2, Good Page 2   -> should succeed
+        const csvContent = `id,title\nvalid-row-test-1,Good Page 1\n,Bad ID Page\nvalid-row-test-2,Good Page 2`
+
+        const csvBuffer = Buffer.from(csvContent)
+
+        let importDoc = await payload.create({
+          collection: 'imports',
+          user,
+          data: {
+            collectionSlug: customIdPagesSlug,
+            importMode: 'create',
+          },
+          file: {
+            data: csvBuffer,
+            mimetype: 'text/csv',
+            name: 'row-tracking-mixed-test.csv',
+            size: csvBuffer.length,
+          },
+        })
+
+        await payload.jobs.run()
+
+        importDoc = await payload.findByID({
+          collection: 'imports',
+          id: importDoc.id,
+        })
+
+        // Partial success: 2 valid, 1 invalid
+        expect(importDoc.status).toBe('partial')
+        expect(importDoc.summary?.imported).toBe(2)
+        expect(importDoc.summary?.issues).toBe(1)
+        expect(importDoc.summary?.total).toBe(3)
+
+        // Verify valid rows were created
+        const page1 = await payload.find({
+          collection: customIdPagesSlug as CollectionSlug,
+          where: { id: { equals: 'valid-row-test-1' } },
+        })
+
+        expect(page1.docs).toHaveLength(1)
+        expect(page1.docs[0]?.title).toBe('Good Page 1')
+
+        const page2 = await payload.find({
+          collection: customIdPagesSlug as CollectionSlug,
+          where: { id: { equals: 'valid-row-test-2' } },
+        })
+
+        expect(page2.docs).toHaveLength(1)
+        expect(page2.docs[0]?.title).toBe('Good Page 2')
+
+        // Verify error reports correct row number (data row 2 = 1-based row 2)
+        if (importDoc.summary?.issueDetails && Array.isArray(importDoc.summary.issueDetails)) {
+          const issues = importDoc.summary.issueDetails as Array<{ error: string; row: number }>
+          expect(issues).toHaveLength(1)
+          expect(issues[0]?.row).toBe(2)
+          expect(issues[0]?.error).toBeTruthy()
+        }
+
+        createdCustomIdPages.push('valid-row-test-1', 'valid-row-test-2')
+      })
     })
   })
 

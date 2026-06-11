@@ -60,6 +60,8 @@ export interface ImportProcessOptions {
   matchField?: string
   /** Raw parsed rows before unflattening — used as originalData in hooks */
   originalDocs?: Record<string, unknown>[]
+  /** Maps each doc's position in `docs` to its 0-based row index in the original file */
+  originalRowIndices?: number[]
   req: PayloadRequest
   /** Total number of batches (pre-computed for hook args) */
   totalBatches?: number
@@ -135,6 +137,8 @@ type ProcessImportBatchOptions = {
   importMode: ImportMode
   matchField: string | undefined
   options: { batchSize: number; defaultVersionStatus: 'draft' | 'published' }
+  /** Row index mapping for this batch — maps batch-local index to original file row (0-based) */
+  originalRowIndices?: number[]
   req: PayloadRequest
   user?: TypedUser
 }
@@ -157,6 +161,7 @@ async function processImportBatch({
   importMode,
   matchField,
   options,
+  originalRowIndices,
   req: reqFromArgs,
   user,
 }: ProcessImportBatchOptions): Promise<ImportBatchResult> {
@@ -193,7 +198,9 @@ async function processImportBatch({
     if (!document) {
       continue
     }
-    const rowNumber = startingRowNumber + i + 1
+    const rowNumber = originalRowIndices
+      ? (originalRowIndices[i] ?? startingRowNumber + i) + 1
+      : startingRowNumber + i + 1
 
     try {
       let savedDocument: Record<string, unknown> | undefined
@@ -619,6 +626,7 @@ export function createImportBatchProcessor(options: ImportBatchProcessorOptions 
       importMode,
       matchField,
       originalDocs: originalDocs,
+      originalRowIndices,
       req,
       totalBatches: totalBatchesFromOptions,
       user,
@@ -664,6 +672,9 @@ export function createImportBatchProcessor(options: ImportBatchProcessorOptions 
         importMode,
         matchField,
         options: processorOptions,
+        originalRowIndices: originalRowIndices
+          ? originalRowIndices.slice(batchStart, batchStart + batchToProcess.length)
+          : undefined,
         req,
         user,
       })

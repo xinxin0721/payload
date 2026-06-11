@@ -133,18 +133,23 @@ export const createImport = async ({
   // Parse the file data
   let originalDocs: Record<string, unknown>[] | undefined
   let documents: Record<string, unknown>[]
+  const unflattenErrors: ImportResult['errors'] = []
+  let originalRowIndices: number[] | undefined
+  let totalRawRows = 0
   if (format === 'csv') {
     const rawData = await parseCSV({
       data: file.data,
       req,
     })
 
-    originalDocs = rawData
-    documents = rawData
+    totalRawRows = rawData.length
+    const unflattenedDocs: Record<string, unknown>[] = []
+    const filteredOriginalDocs: Record<string, unknown>[] = []
+    const rowIndices: number[] = []
 
-    // Unflatten CSV data
-    documents = documents
-      .map((doc) => {
+    for (let i = 0; i < rawData.length; i++) {
+      const doc = rawData[i]
+      try {
         const unflattened = unflattenObject({
           data: doc,
           fields: collectionConfig.flattenedFields ?? [],
@@ -152,9 +157,23 @@ export const createImport = async ({
           importFieldHooks,
           req,
         })
-        return unflattened ?? {}
-      })
-      .filter((doc) => doc && Object.keys(doc).length > 0)
+        if (unflattened && Object.keys(unflattened).length > 0) {
+          unflattenedDocs.push(unflattened)
+          filteredOriginalDocs.push(doc)
+          rowIndices.push(i)
+        }
+      } catch (error) {
+        unflattenErrors.push({
+          doc: doc ?? {},
+          error: error instanceof Error ? error.message : String(error),
+          index: i,
+        })
+      }
+    }
+
+    documents = unflattenedDocs
+    originalDocs = filteredOriginalDocs
+    originalRowIndices = rowIndices
 
     if (debug) {
       req.payload.logger.debug({
@@ -232,10 +251,21 @@ export const createImport = async ({
     importMode,
     matchField,
     originalDocs,
+    originalRowIndices,
     req,
     totalBatches,
     user,
   })
+
+  // Merge unflatten-stage errors into result
+  for (const ue of unflattenErrors) {
+    result.errors.push(ue)
+  }
+
+  // total should reflect the original row count, not the post-filter count
+  if (totalRawRows > 0) {
+    result.total = totalRawRows
+  }
 
   if (debug) {
     req.payload.logger.info({
