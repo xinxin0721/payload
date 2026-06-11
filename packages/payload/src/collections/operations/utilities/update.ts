@@ -166,7 +166,7 @@ export const updateDocument = async <
   }
 
   // /////////////////////////////////////
-  // Delete any associated files
+  // Track draft-over-published state for file operations
   // /////////////////////////////////////
 
   // When saving a draft on a document whose latest version is published, the file
@@ -175,17 +175,6 @@ export const updateDocument = async <
   // is happening. Only skip deletion in this case; when the latest version is already a
   // draft, it is safe to delete the old draft file as it is being replaced.
   const isDraftOverPublished = isSavingDraft && docWithLocales._status === 'published'
-
-  if (!isDraftOverPublished) {
-    await deleteAssociatedFiles({
-      collectionConfig,
-      config,
-      doc: docWithLocales,
-      files: filesToUpload,
-      overrideDelete: false,
-      req,
-    })
-  }
 
   // /////////////////////////////////////
   // beforeValidate - Fields
@@ -227,6 +216,27 @@ export const updateDocument = async <
 
   if (!collectionConfig.upload.disableLocalStorage) {
     await uploadFiles(payload, filesToUpload, req)
+  }
+
+  // /////////////////////////////////////
+  // Delete stale associated files
+  // /////////////////////////////////////
+  // Runs AFTER uploadFiles so that if writing new files fails, old files remain intact.
+  // filesToKeep prevents deleting files that were just overwritten by uploadFiles
+  // (e.g. same-name overwrites during crop/focalPoint reprocessing).
+
+  if (!isDraftOverPublished) {
+    const filesToKeep = new Set(filesToUpload.map((f) => f.path))
+
+    await deleteAssociatedFiles({
+      collectionConfig,
+      config,
+      doc: docWithLocales,
+      files: filesToUpload,
+      filesToKeep,
+      overrideDelete: false,
+      req,
+    })
   }
 
   // /////////////////////////////////////
