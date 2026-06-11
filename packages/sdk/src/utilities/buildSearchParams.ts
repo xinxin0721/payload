@@ -45,7 +45,7 @@ export const buildSearchParams = (args: OperationArgs): string => {
     search.pagination = String(args.pagination)
   }
 
-  if (args.fallbackLocale) {
+  if (args.fallbackLocale !== undefined) {
     search['fallback-locale'] = String(args.fallbackLocale)
   }
 
@@ -70,8 +70,8 @@ export const buildSearchParams = (args: OperationArgs): string => {
     search.populate = args.populate
   }
 
-  if (args.joins) {
-    search.joins = args.joins
+  if (args.joins !== undefined) {
+    search.joins = args.joins === false ? 'false' : args.joins
   }
 
   if (Object.keys(search).length > 0) {
