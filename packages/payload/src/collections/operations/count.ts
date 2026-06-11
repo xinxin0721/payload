@@ -8,6 +8,7 @@ import { combineQueries } from '../../database/combineQueries.js'
 import { validateQueryPaths } from '../../database/queryValidation/validateQueryPaths.js'
 import { sanitizeWhereQuery } from '../../database/sanitizeWhereQuery.js'
 import { appendNonTrashedFilter } from '../../utilities/appendNonTrashedFilter.js'
+import { resolveTrashAccess } from '../../utilities/resolveTrashAccess.js'
 import { killTransaction } from '../../utilities/killTransaction.js'
 import { buildAfterOperation } from './utilities/buildAfterOperation.js'
 import { buildBeforeOperation } from './utilities/buildBeforeOperation.js'
@@ -72,10 +73,20 @@ export const countOperation = async <TSlug extends CollectionSlug>(
     let fullWhere = combineQueries(where!, accessResult!)
     sanitizeWhereQuery({ fields: collectionConfig.flattenedFields, payload, where: fullWhere })
 
+    const { fullWhere: trashResolvedWhere, trash: resolvedTrash } = await resolveTrashAccess({
+      deleteAccess: collectionConfig.access.delete,
+      enableTrash: collectionConfig.trash,
+      fullWhere,
+      overrideAccess,
+      req: req!,
+      trash,
+    })
+    fullWhere = trashResolvedWhere
+
     // Exclude trashed documents when trash: false
     fullWhere = appendNonTrashedFilter({
       enableTrash: collectionConfig.trash,
-      trash,
+      trash: resolvedTrash,
       where: fullWhere,
     })
 

@@ -2220,6 +2220,226 @@ describe('trash', () => {
     })
   })
 
+  describe('Trash access control parity (REST vs GraphQL)', () => {
+    let adminUser: any
+    let trashedRestrictedDoc: any
+
+    beforeAll(async () => {
+      adminUser = await payload.login({
+        collection: usersSlug,
+        data: {
+          email: devUser.email,
+          password: devUser.password,
+        },
+      })
+    })
+
+    beforeEach(async () => {
+      // Create a document and soft-delete it using admin (overrideAccess: true by default)
+      const doc = await payload.create({
+        collection: restrictedCollectionSlug as CollectionSlug,
+        data: { title: 'Trashed restricted for parity test' },
+      })
+
+      trashedRestrictedDoc = await payload.update({
+        collection: restrictedCollectionSlug as CollectionSlug,
+        id: doc.id,
+        data: { deletedAt: new Date().toISOString() },
+      })
+    })
+
+    afterEach(async () => {
+      if (trashedRestrictedDoc) {
+        await payload.delete({
+          collection: restrictedCollectionSlug as CollectionSlug,
+          id: trashedRestrictedDoc.id,
+          trash: true,
+        })
+      }
+    })
+
+    describe('find with trash=true', () => {
+      it('REST: regular user should not see trashed restricted docs', async () => {
+        const res = await restClient.GET(`/${restrictedCollectionSlug}?trash=true`)
+        const data = await res.json()
+
+        const found = data.docs.find(
+          (doc: any) => doc.id === trashedRestrictedDoc.id,
+        )
+
+        expect(found).toBeUndefined()
+      })
+
+      it('GraphQL: regular user should not see trashed restricted docs', async () => {
+        const query = `
+          query {
+            RestrictedCollections(trash: true) {
+              docs {
+                id
+                deletedAt
+              }
+            }
+          }
+        `
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        const found = res.data.RestrictedCollections.docs.find(
+          (doc: any) => doc.id === trashedRestrictedDoc.id,
+        )
+
+        expect(found).toBeUndefined()
+      })
+
+      it('REST: admin should see trashed restricted docs', async () => {
+        await restClient.login({ slug: usersSlug, credentials: devUser })
+
+        const res = await restClient.GET(`/${restrictedCollectionSlug}?trash=true`)
+        const data = await res.json()
+
+        const found = data.docs.find(
+          (doc: any) => doc.id === trashedRestrictedDoc.id,
+        )
+
+        expect(found).toBeDefined()
+        expect(found.deletedAt).toBeDefined()
+
+        // Switch back to regular user
+        await restClient.login({ slug: usersSlug, credentials: regularUser })
+      })
+
+      it('GraphQL: admin should see trashed restricted docs', async () => {
+        await restClient.login({ slug: usersSlug, credentials: devUser })
+
+        const query = `
+          query {
+            RestrictedCollections(trash: true) {
+              docs {
+                id
+                deletedAt
+              }
+            }
+          }
+        `
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        const found = res.data.RestrictedCollections.docs.find(
+          (doc: any) => doc.id === trashedRestrictedDoc.id,
+        )
+
+        expect(found).toBeDefined()
+        expect(found.deletedAt).toBeDefined()
+
+        // Switch back to regular user
+        await restClient.login({ slug: usersSlug, credentials: regularUser })
+      })
+    })
+
+    describe('findByID with trash=true', () => {
+      it('REST: regular user should not find trashed restricted doc by ID', async () => {
+        const res = await restClient.GET(
+          `/${restrictedCollectionSlug}/${trashedRestrictedDoc.id}?trash=true`,
+        )
+
+        expect(res.status).toBe(404)
+      })
+
+      it('GraphQL: regular user should not find trashed restricted doc by ID', async () => {
+        const query = `
+          query {
+            RestrictedCollection(id: ${idToString(trashedRestrictedDoc.id, payload)}, trash: true) {
+              id
+            }
+          }
+        `
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.errors?.[0]?.message).toMatch(/not found/i)
+      })
+    })
+
+    describe('updateByID with trash=true', () => {
+      it('REST: regular user should not update trashed restricted doc', async () => {
+        const res = await restClient.PATCH(
+          `/${restrictedCollectionSlug}/${trashedRestrictedDoc.id}?trash=true`,
+          {
+            body: JSON.stringify({ title: 'Should not update' }),
+          },
+        )
+
+        expect(res.status).toBe(404)
+      })
+
+      it('GraphQL: regular user should not update trashed restricted doc', async () => {
+        const query = `
+          mutation {
+            updateRestrictedCollection(
+              id: ${idToString(trashedRestrictedDoc.id, payload)},
+              trash: true,
+              data: { title: "Should not update" }
+            ) {
+              id
+            }
+          }
+        `
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.errors?.[0]?.message).toMatch(/not found/i)
+      })
+    })
+
+    describe('count with trash=true', () => {
+      it('REST: regular user count should not include trashed restricted docs', async () => {
+        // Get baseline count without trash (non-trashed docs only)
+        const baseRes = await restClient.GET(`/${restrictedCollectionSlug}/count`)
+        const baseData = await baseRes.json()
+
+        const res = await restClient.GET(`/${restrictedCollectionSlug}/count?trash=true`)
+        const data = await res.json()
+
+        // With trash=true, count should equal baseline (trashed docs are excluded for regular user)
+        expect(data.totalDocs).toBe(baseData.totalDocs)
+      })
+
+      it('GraphQL: regular user count should not include trashed restricted docs', async () => {
+        // Get baseline count without trash
+        const baseQuery = `
+          query {
+            countRestrictedCollections {
+              totalDocs
+            }
+          }
+        `
+        const baseRes = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query: baseQuery }) })
+          .then((r) => r.json())
+
+        const query = `
+          query {
+            countRestrictedCollections(trash: true) {
+              totalDocs
+            }
+          }
+        `
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        // With trash=true, count should equal baseline (trashed docs are excluded for regular user)
+        expect(res.data.countRestrictedCollections.totalDocs).toBe(
+          baseRes.data.countRestrictedCollections.totalDocs,
+        )
+      })
+    })
+  })
+
   describe('Relationship population', () => {
     const createdPageIDs: (number | string)[] = []
 

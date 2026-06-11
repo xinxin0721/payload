@@ -23,6 +23,7 @@ import { sanitizeWhereQuery } from '../../database/sanitizeWhereQuery.js'
 import { afterRead } from '../../fields/hooks/afterRead/index.js'
 import { lockedDocumentsCollectionSlug } from '../../locked-documents/config.js'
 import { appendNonTrashedFilter } from '../../utilities/appendNonTrashedFilter.js'
+import { resolveTrashAccess } from '../../utilities/resolveTrashAccess.js'
 import { hasDraftsEnabled } from '../../utilities/getVersionsConfig.js'
 import { killTransaction } from '../../utilities/killTransaction.js'
 import { resolveSelect } from '../../utilities/resolveSelect.js'
@@ -154,10 +155,20 @@ export const findOperation = async <
     let fullWhere = combineQueries(where!, accessResult!)
     sanitizeWhereQuery({ fields: collectionConfig.flattenedFields, payload, where: fullWhere })
 
+    const { fullWhere: trashResolvedWhere, trash: resolvedTrash } = await resolveTrashAccess({
+      deleteAccess: collectionConfig.access.delete,
+      enableTrash: collectionConfig.trash,
+      fullWhere,
+      overrideAccess,
+      req,
+      trash,
+    })
+    fullWhere = trashResolvedWhere
+
     // Exclude trashed documents when trash: false
     fullWhere = appendNonTrashedFilter({
       enableTrash: collectionConfig.trash,
-      trash,
+      trash: resolvedTrash,
       where: fullWhere,
     })
 

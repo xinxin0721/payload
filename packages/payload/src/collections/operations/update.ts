@@ -21,6 +21,7 @@ import { type CollectionSlug, deepCopyObjectSimple, type FindOptions } from '../
 import { generateFileData } from '../../uploads/generateFileData.js'
 import { unlinkTempFiles } from '../../uploads/unlinkTempFiles.js'
 import { appendNonTrashedFilter } from '../../utilities/appendNonTrashedFilter.js'
+import { resolveTrashAccess } from '../../utilities/resolveTrashAccess.js'
 import { commitTransaction } from '../../utilities/commitTransaction.js'
 import { hasDraftsEnabled } from '../../utilities/getVersionsConfig.js'
 import { initTransaction } from '../../utilities/initTransaction.js'
@@ -147,6 +148,16 @@ export const updateOperation = async <
 
     let fullWhere = combineQueries(where, accessResult!)
 
+    const { fullWhere: trashResolvedWhere, trash: resolvedTrash } = await resolveTrashAccess({
+      deleteAccess: collectionConfig.access.delete,
+      enableTrash: collectionConfig.trash,
+      fullWhere,
+      overrideAccess,
+      req,
+      trash,
+    })
+    fullWhere = trashResolvedWhere
+
     const isTrashAttempt =
       collectionConfig.trash &&
       typeof bulkUpdateData === 'object' &&
@@ -167,7 +178,7 @@ export const updateOperation = async <
     // Exclude trashed documents when trash: false
     fullWhere = appendNonTrashedFilter({
       enableTrash: collectionConfig.trash,
-      trash,
+      trash: resolvedTrash,
       where: fullWhere,
     })
 
