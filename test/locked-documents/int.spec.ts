@@ -808,4 +808,203 @@ describe('Locked documents', () => {
       await payload.delete({ collection: postsSlug, id: racePost2.id })
     })
   })
+
+  describe('same user lock renewal', () => {
+    it('should renew existing lock when same user triggers updateLastEdited', async () => {
+      const renewalPost = await payload.create({
+        collection: postsSlug,
+        data: { text: 'renewal post' },
+      })
+
+      // Create initial lock for user1
+      const initialLock = await payload.create({
+        collection: lockedDocumentCollection,
+        data: {
+          document: { relationTo: 'posts', value: renewalPost.id },
+          globalSlug: undefined,
+          user: { relationTo: 'users', value: user.id },
+        },
+      })
+
+      const initialUpdatedAt = new Date(initialLock.updatedAt).getTime()
+
+      // Wait a moment so the renewal has a different timestamp
+      await wait(200)
+
+      // Simulate user1 calling handleFormStateLocking with updateLastEdited
+      const mockReq = {
+        payload,
+        user: user,
+      } as any
+
+      const result = await handleFormStateLocking({
+        id: renewalPost.id,
+        collectionSlug: postsSlug,
+        req: mockReq,
+        updateLastEdited: true,
+      })
+
+      // Should return the current user's lock
+      expect(result.isLocked).toBe(true)
+      const lockedUserID =
+        typeof result.user === 'object' ? result.user.id : result.user
+      expect(lockedUserID).toBe(user.id)
+
+      // Lock should still be only one record
+      const lockCount = await payload.find({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: renewalPost.id } },
+          ],
+        },
+      })
+      expect(lockCount.docs.length).toBe(1)
+
+      // The lock's updatedAt should be newer than or equal to the initial one
+      const renewedUpdatedAt = new Date(lockCount.docs[0].updatedAt).getTime()
+      expect(renewedUpdatedAt).toBeGreaterThanOrEqual(initialUpdatedAt)
+
+      // Clean up
+      await payload.delete({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: renewalPost.id } },
+          ],
+        },
+      })
+      await payload.delete({ collection: postsSlug, id: renewalPost.id })
+    })
+
+    it('should not create duplicate lock for same user', async () => {
+      const noDupePost = await payload.create({
+        collection: postsSlug,
+        data: { text: 'no dupe post' },
+      })
+
+      const mockReq = {
+        payload,
+        user: user,
+      } as any
+
+      // First call creates the lock
+      await handleFormStateLocking({
+        id: noDupePost.id,
+        collectionSlug: postsSlug,
+        req: mockReq,
+      })
+
+      // Second call should find the existing lock and renew, not create a new one
+      await handleFormStateLocking({
+        id: noDupePost.id,
+        collectionSlug: postsSlug,
+        req: mockReq,
+      })
+
+      const lockCount = await payload.find({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: noDupePost.id } },
+          ],
+        },
+      })
+      expect(lockCount.docs.length).toBe(1)
+
+      // Clean up
+      await payload.delete({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: noDupePost.id } },
+          ],
+        },
+      })
+      await payload.delete({ collection: postsSlug, id: noDupePost.id })
+    })
+  })
+
+  describe('lockDocuments disabled', () => {
+    it('should not create lock for collection with lockDocuments: false', async () => {
+      const pageDoc = await payload.create({
+        collection: pagesSlug,
+        data: { text: 'no lock page' },
+      })
+
+      const mockReq = {
+        payload,
+        user: user,
+      } as any
+
+      // handleFormStateLocking should not create a lock for pages (lockDocuments: false)
+      const result = await handleFormStateLocking({
+        id: pageDoc.id,
+        collectionSlug: pagesSlug,
+        req: mockReq,
+      })
+
+      // Verify no lock record was created
+      const lockCount = await payload.find({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: pagesSlug } },
+            { 'document.value': { equals: pageDoc.id } },
+          ],
+        },
+      })
+      expect(lockCount.docs.length).toBe(0)
+
+      // Clean up
+      await payload.delete({ collection: pagesSlug, id: pageDoc.id })
+    })
+
+    it('should not enforce lock check for collection with lockDocuments: false', async () => {
+      // Temporarily set lockDocuments to false
+      const originalLockDocuments = postConfig.lockDocuments
+      postConfig.lockDocuments = false
+
+      const noLockPost = await payload.create({
+        collection: postsSlug,
+        data: { text: 'no lock enforcement post' },
+      })
+
+      // Manually create a lock by another user
+      await payload.create({
+        collection: lockedDocumentCollection,
+        data: {
+          document: { relationTo: 'posts', value: noLockPost.id },
+          globalSlug: undefined,
+          user: { relationTo: 'users', value: user2.id },
+        },
+      })
+
+      // Update should succeed even with overrideLock: false because lockDocuments is false
+      const updatedPost = await payload.update({
+        collection: postsSlug,
+        data: { text: 'updated without lock check' },
+        id: noLockPost.id,
+        overrideLock: false,
+      })
+      expect(updatedPost.text).toEqual('updated without lock check')
+
+      // Clean up
+      await payload.delete({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: noLockPost.id } },
+          ],
+        },
+      })
+      await payload.delete({ collection: postsSlug, id: noLockPost.id })
+      postConfig.lockDocuments = originalLockDocuments
+    })
+  })
 })
