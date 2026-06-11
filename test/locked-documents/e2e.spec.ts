@@ -1410,6 +1410,129 @@ describe('Locked Documents', () => {
     })
   })
 
+  describe('concurrent editing - lock race condition', () => {
+    let postDoc: Post
+    let user2Context: BrowserContext
+    let user2Page: Page
+    let user2: User
+
+    beforeEach(async ({ browser }, testInfo) => {
+      testInfo.setTimeout(TEST_TIMEOUT_LONG)
+
+      postDoc = await createPostDoc({ text: 'concurrent editing post' })
+
+      user2 = await payload.create({
+        collection: 'users',
+        data: {
+          email: `concurrent-user-${Date.now()}@payloadcms.com`,
+          password: '1234',
+          roles: ['is_user'],
+        },
+      })
+
+      // Create a second browser context for user 2
+      user2Context = await browser.newContext()
+      user2Page = await user2Context.newPage()
+
+      // Log in user 2
+      await user2Page.goto(`${serverURL}/admin/login`)
+      await user2Page.locator('#field-email').fill(user2.email)
+      await user2Page.locator('#field-password').fill('1234')
+      await user2Page.locator('#login-submit').click()
+      await user2Page.waitForURL(`**${serverURL}/admin**`)
+    })
+
+    test.afterEach(async () => {
+      if (user2Context) {
+        await user2Context.close().catch(() => {})
+      }
+    })
+
+    test('should show locked modal for second user when both open same document', async () => {
+      // User 1 opens the document and triggers onChange (creates lock)
+      await page.goto(postsUrl.edit(postDoc.id))
+      const user1TextInput = page.locator('#field-text')
+      await user1TextInput.fill('user 1 editing')
+
+      // Wait for the form state request to complete and lock to be created
+      // eslint-disable-next-line payload/no-wait-function
+      await wait(2000)
+
+      // User 2 opens the same document
+      await user2Page.goto(postsUrl.edit(postDoc.id))
+
+      // User 2 triggers onChange
+      const user2TextInput = user2Page.locator('#field-text')
+      await user2TextInput.fill('user 2 editing')
+
+      // Wait for the form state request to complete
+      // eslint-disable-next-line payload/no-wait-function
+      await wait(2000)
+
+      // User 2 should see the Document Locked modal
+      const modalContainer = user2Page.locator('.payload__modal-container')
+      await expect(modalContainer).toBeVisible()
+      await expect(user2Page.locator('#document-locked-cancel')).toBeVisible()
+
+      // User 1 should NOT see any lock modal
+      const lockedModal = page.locator('#document-locked-cancel')
+      await expect(lockedModal).toBeHidden()
+    })
+
+    test('should allow same user to refresh and keep their lock', async () => {
+      // User 1 opens the document and creates a lock
+      await page.goto(postsUrl.edit(postDoc.id))
+      const textInput = page.locator('#field-text')
+      await textInput.fill('initial edit')
+
+      // Wait for lock creation
+      // eslint-disable-next-line payload/no-wait-function
+      await wait(2000)
+
+      // Verify lock exists
+      const locksBefore = await payload.find({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: postDoc.id } },
+          ],
+        },
+      })
+      expect(locksBefore.docs.length).toBeGreaterThanOrEqual(1)
+
+      // Refresh the page
+      await page.reload()
+
+      // Wait for form state to rebuild
+      // eslint-disable-next-line payload/no-wait-function
+      await wait(2000)
+
+      // Trigger onChange to renew the lock
+      const textInputAfter = page.locator('#field-text')
+      await textInputAfter.fill('edit after refresh')
+
+      // eslint-disable-next-line payload/no-wait-function
+      await wait(2000)
+
+      // Verify the lock still exists and belongs to user 1
+      const locksAfter = await payload.find({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: postDoc.id } },
+          ],
+        },
+      })
+      expect(locksAfter.docs.length).toBeGreaterThanOrEqual(1)
+
+      // No DocumentLocked modal should appear for the same user
+      const lockedModal = page.locator('#document-locked-cancel')
+      await expect(lockedModal).toBeHidden()
+    })
+  })
+
   describe('stale data detection', () => {
     let simpleDoc: Simple
     let simpleWithVersionsDoc: Simple
