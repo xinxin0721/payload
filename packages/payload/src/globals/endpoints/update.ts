@@ -18,6 +18,7 @@ export const updateHandler: PayloadHandler = async (req) => {
   const publishSpecificLocale = req.query.publishSpecificLocale as string | undefined
   const publishAllLocales = searchParams.get('publishAllLocales') === 'true'
   const unpublishAllLocales = searchParams.get('unpublishAllLocales') === 'true'
+  const overrideLock = searchParams.get('overrideLock') === 'true'
 
   const result = await updateOperation({
     slug: globalConfig.slug,
@@ -26,6 +27,7 @@ export const updateHandler: PayloadHandler = async (req) => {
     depth: isNumber(depth) ? Number(depth) : undefined,
     draft,
     globalConfig,
+    overrideLock,
     populate: sanitizePopulateParam(req.query.populate),
     publishAllLocales,
     publishSpecificLocale,
