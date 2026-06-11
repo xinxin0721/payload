@@ -13,6 +13,7 @@ type Args = {
   config: SanitizedConfig
   doc: Record<string, unknown>
   files?: FileToSave[]
+  filesToKeep?: Set<string>
   overrideDelete: boolean
   req: PayloadRequest
 }
@@ -21,6 +22,7 @@ export const deleteAssociatedFiles: (args: Args) => Promise<void> = async ({
   collectionConfig,
   doc,
   files = [],
+  filesToKeep,
   overrideDelete,
   req,
 }) => {
@@ -32,12 +34,14 @@ export const deleteAssociatedFiles: (args: Args) => Promise<void> = async ({
 
     const fileToDelete = `${staticPath}/${doc.filename as string}`
 
-    try {
-      if (await fileExists(fileToDelete)) {
-        await fs.unlink(fileToDelete)
+    if (!filesToKeep?.has(fileToDelete)) {
+      try {
+        if (await fileExists(fileToDelete)) {
+          await fs.unlink(fileToDelete)
+        }
+      } catch (ignore) {
+        throw new ErrorDeletingFile(req.t)
       }
-    } catch (ignore) {
-      throw new ErrorDeletingFile(req.t)
     }
 
     if (doc.sizes) {
@@ -48,12 +52,14 @@ export const deleteAssociatedFiles: (args: Args) => Promise<void> = async ({
 
       for (const size of sizes) {
         const sizeToDelete = `${staticPath}/${size.filename}`
-        try {
-          if (await fileExists(sizeToDelete)) {
-            await fs.unlink(sizeToDelete)
+        if (!filesToKeep?.has(sizeToDelete)) {
+          try {
+            if (await fileExists(sizeToDelete)) {
+              await fs.unlink(sizeToDelete)
+            }
+          } catch (ignore) {
+            throw new ErrorDeletingFile(req.t)
           }
-        } catch (ignore) {
-          throw new ErrorDeletingFile(req.t)
         }
       }
     }
