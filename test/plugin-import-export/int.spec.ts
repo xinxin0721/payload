@@ -12,7 +12,7 @@ import type { NextRESTClient } from '../__helpers/shared/NextRESTClient.js'
 import { initPayloadInt } from '../__helpers/shared/initPayloadInt.js'
 import { devUser, regularUser } from '../credentials.js'
 import { clearTestBucket, createTestBucket } from '../storage-s3/test-utils.js'
-import { readCSV, readJSON } from './helpers.js'
+import { readCSV, readCSVRaw, readJSON } from './helpers.js'
 import { richTextData } from './seed/richTextData.js'
 import { customIdPagesSlug, postsWithS3Slug } from './shared.js'
 
@@ -2970,6 +2970,142 @@ describe('@payloadcms/plugin-import-export', () => {
         expect(jsonData.find((row: any) => row.id === 'export-json-1')?.title).toBe(
           'Export JSON Page 1',
         )
+      })
+    })
+
+    describe('column order consistency', () => {
+      const createdExportIDs: (number | string)[] = []
+
+      afterEach(async () => {
+        for (const id of createdExportIDs) {
+          await payload.delete({ collection: 'exports', id })
+        }
+        createdExportIDs.length = 0
+      })
+
+      it('should produce correct column order for group subfields + localized field with locale=all', async () => {
+        const fields = ['group.value', 'localized']
+
+        const doc = await payload.create({
+          collection: 'exports',
+          user,
+          data: {
+            collectionSlug: 'pages',
+            fields,
+            format: 'csv',
+            locale: 'all',
+            where: {
+              title: { contains: 'Localized ' },
+            },
+          },
+        })
+        createdExportIDs.push(doc.id)
+
+        await payload.jobs.run()
+
+        const exportDoc = await payload.findByID({
+          collection: 'exports',
+          id: doc.id,
+        })
+
+        expect(exportDoc.filename).toBeDefined()
+        const expectedPath = path.join(dirname, './uploads', exportDoc.filename as string)
+        const { headers, rows } = await readCSVRaw(expectedPath)
+
+        // group_value should come first (matching user-selected field order)
+        expect(headers[0]).toBe('group_value')
+
+        // localized should expand to locale columns
+        expect(headers).toContain('localized_en')
+        expect(headers).toContain('localized_es')
+        expect(headers).toContain('localized_de')
+        expect(headers).toContain('localized_he')
+
+        // group_value must come before all localized columns
+        const groupValueIdx = headers.indexOf('group_value')
+        const localizedEnIdx = headers.indexOf('localized_en')
+        expect(groupValueIdx).toBeLessThan(localizedEnIdx)
+
+        // Data must align with headers
+        const localizedEsIdx = headers.indexOf('localized_es')
+        expect(rows[0][localizedEnIdx]).toBe('en test')
+        expect(rows[0][localizedEsIdx]).toBe('es test')
+      })
+
+      it('should not include unselected group subfields in columns', async () => {
+        const fields = ['group.value', 'title']
+
+        const doc = await payload.create({
+          collection: 'exports',
+          user,
+          data: {
+            collectionSlug: 'pages',
+            fields,
+            format: 'csv',
+            where: {
+              title: { contains: 'Title ' },
+            },
+          },
+        })
+        createdExportIDs.push(doc.id)
+
+        await payload.jobs.run()
+
+        const exportDoc = await payload.findByID({
+          collection: 'exports',
+          id: doc.id,
+        })
+
+        expect(exportDoc.filename).toBeDefined()
+        const expectedPath = path.join(dirname, './uploads', exportDoc.filename as string)
+        const { headers } = await readCSVRaw(expectedPath)
+
+        // Only selected fields should appear
+        expect(headers).toContain('group_value')
+        expect(headers).toContain('title')
+
+        // Unselected group subfields must NOT appear
+        expect(headers).not.toContain('group_ignore')
+        expect(headers).not.toContain('group_custom')
+      })
+
+      it('should align data cells with header columns when field order differs from schema', async () => {
+        // User-selected field order: title before group.value (differs from schema where group comes after title)
+        const fields = ['title', 'group.value']
+
+        const doc = await payload.create({
+          collection: 'exports',
+          user,
+          data: {
+            collectionSlug: 'pages',
+            fields,
+            format: 'csv',
+            where: {
+              title: { contains: 'Title ' },
+            },
+          },
+        })
+        createdExportIDs.push(doc.id)
+
+        await payload.jobs.run()
+
+        const exportDoc = await payload.findByID({
+          collection: 'exports',
+          id: doc.id,
+        })
+
+        expect(exportDoc.filename).toBeDefined()
+        const expectedPath = path.join(dirname, './uploads', exportDoc.filename as string)
+        const { headers, rows } = await readCSVRaw(expectedPath)
+
+        // title should come before group_value (matching user field order)
+        const titleIdx = headers.indexOf('title')
+        const groupValueIdx = headers.indexOf('group_value')
+        expect(titleIdx).toBeLessThan(groupValueIdx)
+
+        // Data must align: title cell at titleIdx should contain the title value
+        expect(rows[0][titleIdx]).toBe('Title 0')
+        expect(rows[0][groupValueIdx]).toBe('group value')
       })
     })
   })

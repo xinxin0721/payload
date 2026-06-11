@@ -49,3 +49,40 @@ export const readJSON = async (path: string): Promise<any[]> => {
     throw error
   }
 }
+
+export const readCSVRaw = async (
+  filePath: string,
+): Promise<{ headers: string[]; rows: string[][] }> => {
+  const buffer = fs.readFileSync(filePath)
+  const rows: string[][] = []
+  let headers: string[] = []
+
+  const promise = new Promise<void>((resolve) => {
+    const parser = parse({ bom: true })
+    let isFirst = true
+
+    parser.on('readable', () => {
+      let record: string[]
+      while ((record = parser.read())) {
+        if (isFirst) {
+          headers = record
+          isFirst = false
+        } else {
+          rows.push(record)
+        }
+      }
+    })
+
+    parser.on('end', () => resolve())
+    parser.on('error', (error) => {
+      console.error('Error parsing CSV:', error)
+      resolve()
+    })
+
+    parser.write(buffer)
+    parser.end()
+  })
+
+  await promise
+  return { headers, rows }
+}
