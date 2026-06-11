@@ -1,16 +1,18 @@
+/* eslint-disable vitest/no-conditional-expect */
 import type { Payload, SanitizedCollectionConfig, SanitizedGlobalConfig } from 'payload'
-import { describe, beforeAll, afterAll, afterEach, it, expect } from 'vitest'
 
 import path from 'path'
 import { Locked, NotFound } from 'payload'
 import { wait } from 'payload/shared'
 import { fileURLToPath } from 'url'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import type { Post, User } from './payload-types.js'
 
-import { devUser } from '../credentials.js'
 import { initPayloadInt } from '../__helpers/shared/initPayloadInt.js'
+import { devUser } from '../credentials.js'
 import { menuSlug } from './globals/Menu/index.js'
+// eslint-disable-next-line payload/no-relative-monorepo-imports
 import { handleFormStateLocking } from '../../packages/ui/src/utilities/handleFormStateLocking.js'
 import { pagesSlug, postsSlug } from './slugs.js'
 
@@ -655,7 +657,7 @@ describe('Locked documents', () => {
       })
 
       // Manually create two lock records to simulate a race condition
-      const lock1 = await payload.create({
+      const _lock1 = await payload.create({
         collection: lockedDocumentCollection,
         data: {
           document: { relationTo: 'posts', value: racePost.id },
@@ -667,7 +669,7 @@ describe('Locked documents', () => {
       // Small delay to ensure different updatedAt timestamps
       await wait(100)
 
-      const lock2 = await payload.create({
+      const _lock2 = await payload.create({
         collection: lockedDocumentCollection,
         data: {
           document: { relationTo: 'posts', value: racePost.id },
@@ -702,8 +704,7 @@ describe('Locked documents', () => {
 
       // user2 should see that user1 holds the lock
       expect(result.isLocked).toBe(true)
-      const lockedUserID =
-        typeof result.user === 'object' ? result.user.id : result.user
+      const lockedUserID = typeof result.user === 'object' ? result.user.id : result.user
       expect(lockedUserID).toBe(user.id)
 
       // Only one lock should remain (user1's)
@@ -724,8 +725,8 @@ describe('Locked documents', () => {
           : afterCount.docs[0]?.user?.value
       expect(remainingLockOwner).toBe(user.id)
 
-      // Clean up
-      await payload.delete({
+      // Clean up using db.deleteMany to avoid MongoDB deleteOne adapter bug
+      await payload.db.deleteMany({
         collection: lockedDocumentCollection,
         where: {
           and: [
@@ -768,7 +769,7 @@ describe('Locked documents', () => {
       // Simulate user1 calling handleFormStateLocking — user1 has the earliest lock
       const mockReq = {
         payload,
-        user: user,
+        user,
       } as any
 
       const result = await handleFormStateLocking({
@@ -779,8 +780,7 @@ describe('Locked documents', () => {
 
       // user1 should see their own lock
       expect(result.isLocked).toBe(true)
-      const lockedUserID =
-        typeof result.user === 'object' ? result.user.id : result.user
+      const lockedUserID = typeof result.user === 'object' ? result.user.id : result.user
       expect(lockedUserID).toBe(user.id)
 
       // Only one lock should remain
@@ -795,8 +795,8 @@ describe('Locked documents', () => {
       })
       expect(afterCount.docs.length).toBe(1)
 
-      // Clean up
-      await payload.delete({
+      // Clean up using db.deleteMany to avoid MongoDB deleteOne adapter bug
+      await payload.db.deleteMany({
         collection: lockedDocumentCollection,
         where: {
           and: [
@@ -834,7 +834,7 @@ describe('Locked documents', () => {
       // Simulate user1 calling handleFormStateLocking with updateLastEdited
       const mockReq = {
         payload,
-        user: user,
+        user,
       } as any
 
       const result = await handleFormStateLocking({
@@ -846,8 +846,7 @@ describe('Locked documents', () => {
 
       // Should return the current user's lock
       expect(result.isLocked).toBe(true)
-      const lockedUserID =
-        typeof result.user === 'object' ? result.user.id : result.user
+      const lockedUserID = typeof result.user === 'object' ? result.user.id : result.user
       expect(lockedUserID).toBe(user.id)
 
       // Lock should still be only one record
@@ -866,8 +865,8 @@ describe('Locked documents', () => {
       const renewedUpdatedAt = new Date(lockCount.docs[0].updatedAt).getTime()
       expect(renewedUpdatedAt).toBeGreaterThanOrEqual(initialUpdatedAt)
 
-      // Clean up
-      await payload.delete({
+      // Clean up using db.deleteMany to avoid MongoDB deleteOne adapter bug
+      await payload.db.deleteMany({
         collection: lockedDocumentCollection,
         where: {
           and: [
@@ -887,7 +886,7 @@ describe('Locked documents', () => {
 
       const mockReq = {
         payload,
-        user: user,
+        user,
       } as any
 
       // First call creates the lock
@@ -915,8 +914,8 @@ describe('Locked documents', () => {
       })
       expect(lockCount.docs.length).toBe(1)
 
-      // Clean up
-      await payload.delete({
+      // Clean up using db.deleteMany to avoid MongoDB deleteOne adapter bug
+      await payload.db.deleteMany({
         collection: lockedDocumentCollection,
         where: {
           and: [
@@ -938,11 +937,11 @@ describe('Locked documents', () => {
 
       const mockReq = {
         payload,
-        user: user,
+        user,
       } as any
 
       // handleFormStateLocking should not create a lock for pages (lockDocuments: false)
-      const result = await handleFormStateLocking({
+      await handleFormStateLocking({
         id: pageDoc.id,
         collectionSlug: pagesSlug,
         req: mockReq,
@@ -993,8 +992,8 @@ describe('Locked documents', () => {
       })
       expect(updatedPost.text).toEqual('updated without lock check')
 
-      // Clean up
-      await payload.delete({
+      // Clean up using db.deleteMany to avoid MongoDB deleteOne adapter bug
+      await payload.db.deleteMany({
         collection: lockedDocumentCollection,
         where: {
           and: [

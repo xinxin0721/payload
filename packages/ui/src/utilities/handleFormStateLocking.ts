@@ -61,6 +61,11 @@ export const handleFormStateLocking = async ({
       ? req.payload.collections?.[collectionSlug]?.config.lockDocuments
       : req.payload.config.globals.find((g) => g.slug === globalSlug)?.lockDocuments
 
+    // If locking is explicitly disabled for this collection/global, skip lock operations
+    if (lockDocumentsProp === false) {
+      return result
+    }
+
     const lockDuration =
       typeof lockDocumentsProp === 'object' ? lockDocumentsProp.duration : lockDurationDefault
     const lockDurationInMilliseconds = lockDuration * 1000
@@ -80,6 +85,7 @@ export const handleFormStateLocking = async ({
         limit: 1,
         overrideAccess: false,
         pagination: false,
+        sort: 'updatedAt',
         user: req.user,
         where: lockedDocumentQuery,
       })
@@ -103,14 +109,14 @@ export const handleFormStateLocking = async ({
         }
 
         // Race condition resolution: check for duplicate active locks
+        // Uses overrideAccess: true because we need to see ALL locks regardless of owner
         const allActiveLocks = await req.payload.find({
           collection: 'payload-locked-documents',
           depth: 1,
           limit: 10,
-          overrideAccess: false,
+          overrideAccess: true,
           pagination: false,
           sort: 'updatedAt',
-          user: req.user,
           where: lockedDocumentQuery,
         })
 
@@ -122,14 +128,18 @@ export const handleFormStateLocking = async ({
 
           if (earliestOwnerID !== req.user.id) {
             // Current user lost the race — delete their lock(s)
+            const loserIDs: string[] = []
             for (const lock of allActiveLocks.docs) {
               const ownerID = extractUserID(lock?.user?.value)
               if (ownerID === req.user.id) {
-                await req.payload.db.deleteOne({
-                  id: lock.id,
-                  collection: 'payload-locked-documents',
-                })
+                loserIDs.push(String(lock.id))
               }
+            }
+            if (loserIDs.length > 0) {
+              await req.payload.db.deleteMany({
+                collection: 'payload-locked-documents',
+                where: { id: { in: loserIDs } },
+              })
             }
             // Return the winner's info
             result = {
@@ -139,14 +149,24 @@ export const handleFormStateLocking = async ({
             }
           } else {
             // Current user won the race — delete other users' locks
+            const otherIDs: string[] = []
             for (const lock of allActiveLocks.docs) {
               const ownerID = extractUserID(lock?.user?.value)
               if (ownerID !== req.user.id) {
-                await req.payload.db.deleteOne({
-                  id: lock.id,
-                  collection: 'payload-locked-documents',
-                })
+                otherIDs.push(String(lock.id))
               }
+            }
+            if (otherIDs.length > 0) {
+              await req.payload.db.deleteMany({
+                collection: 'payload-locked-documents',
+                where: { id: { in: otherIDs } },
+              })
+            }
+            // Update result to the earliest lock (which is the current user's)
+            result = {
+              isLocked: true,
+              lastEditedAt: earliestLock.updatedAt,
+              user: earliestLock.user?.value,
             }
           }
         }
