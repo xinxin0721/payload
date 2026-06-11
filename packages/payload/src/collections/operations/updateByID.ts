@@ -237,12 +237,6 @@ export const updateByIDOperation = async <
       result = { ...result, collection: collectionConfig.slug }
     }
 
-    await unlinkTempFiles({
-      collectionConfig,
-      config,
-      req,
-    })
-
     // /////////////////////////////////////
     // afterOperation - Collection
     // /////////////////////////////////////
@@ -267,5 +261,13 @@ export const updateByIDOperation = async <
   } catch (error: unknown) {
     await killTransaction(args.req)
     throw error
+  } finally {
+    if (args.collection?.config?.upload) {
+      await unlinkTempFiles({
+        collectionConfig: args.collection.config,
+        config: args.req.payload.config,
+        req: args.req,
+      })
+    }
   }
 }

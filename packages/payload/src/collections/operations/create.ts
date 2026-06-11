@@ -446,8 +446,6 @@ export const createOperation = async <
       result,
     })
 
-    await unlinkTempFiles({ collectionConfig, config, req })
-
     // /////////////////////////////////////
     // Return results
     // /////////////////////////////////////
@@ -460,5 +458,13 @@ export const createOperation = async <
   } catch (error: unknown) {
     await killTransaction(args.req)
     throw error
+  } finally {
+    if (args.collection?.config?.upload) {
+      await unlinkTempFiles({
+        collectionConfig: args.collection.config,
+        config: args.req.payload.config,
+        req: args.req,
+      })
+    }
   }
 }

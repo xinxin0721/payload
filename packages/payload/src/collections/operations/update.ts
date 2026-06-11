@@ -307,12 +307,6 @@ export const updateOperation = async <
       return null
     })
 
-    await unlinkTempFiles({
-      collectionConfig,
-      config,
-      req,
-    })
-
     // Process sequentially when using single transaction mode to avoid shared state issues
     // Process in parallel when using one transaction for better performance
     let awaitedDocs: (DataFromCollectionSlug<TSlug> | null)[]
@@ -352,5 +346,13 @@ export const updateOperation = async <
   } catch (error: unknown) {
     await killTransaction(args.req)
     throw error
+  } finally {
+    if (args.collection?.config?.upload) {
+      await unlinkTempFiles({
+        collectionConfig: args.collection.config,
+        config: args.req.payload.config,
+        req: args.req,
+      })
+    }
   }
 }
