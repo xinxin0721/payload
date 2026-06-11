@@ -212,36 +212,38 @@ export function DefaultEditView({
 
   const handleDocumentLocking = useCallback(
     (lockedState: LockedState) => {
+      if (!lockedState || !lockedState.user) {
+        return
+      }
+
       setDocumentIsLocked(true)
       const previousOwnerID =
         typeof documentLockState.current?.user === 'object'
           ? documentLockState.current?.user?.id
           : documentLockState.current?.user
 
-      if (lockedState && lockedState.user) {
-        const lockedUserID =
-          typeof lockedState.user === 'string' || typeof lockedState.user === 'number'
-            ? lockedState.user
-            : lockedState.user.id
+      const lockedUserID =
+        typeof lockedState.user === 'string' || typeof lockedState.user === 'number'
+          ? lockedState.user
+          : lockedState.user.id
 
-        if (!documentLockState.current || lockedUserID !== previousOwnerID) {
-          if (previousOwnerID === user.id && lockedUserID !== user.id) {
-            setShowTakeOverModal(true)
-            documentLockState.current.hasShownLockedModal = true
-          }
-
-          documentLockState.current = {
-            hasShownLockedModal: documentLockState.current?.hasShownLockedModal || false,
-            isLocked: true,
-            user: lockedState.user as ClientUser,
-          }
-          setCurrentEditor(lockedState.user as ClientUser)
+      if (!documentLockState.current || lockedUserID !== previousOwnerID) {
+        if (previousOwnerID === user.id && lockedUserID !== user.id) {
+          setShowTakeOverModal(true)
+          documentLockState.current.hasShownLockedModal = true
         }
 
-        // Update lastUpdateTime when lock state changes
-        if (lockedState.lastEditedAt) {
-          setLastUpdateTime(new Date(lockedState.lastEditedAt).getTime())
+        documentLockState.current = {
+          hasShownLockedModal: documentLockState.current?.hasShownLockedModal || false,
+          isLocked: true,
+          user: lockedState.user as ClientUser,
         }
+        setCurrentEditor(lockedState.user as ClientUser)
+      }
+
+      // Update lastUpdateTime when lock state changes
+      if (lockedState.lastEditedAt) {
+        setLastUpdateTime(new Date(lockedState.lastEditedAt).getTime())
       }
     },
     [documentLockState, setCurrentEditor, setDocumentIsLocked, setLastUpdateTime, user?.id],
