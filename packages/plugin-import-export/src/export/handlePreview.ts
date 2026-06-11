@@ -12,10 +12,8 @@ import {
   MIN_PREVIEW_PAGE,
 } from '../constants.js'
 import { applyFieldHooks } from '../utilities/applyFieldHooks.js'
-import { flattenObject } from '../utilities/flattenObject.js'
+import { buildCSVColumnsAndRowsAsync } from '../utilities/buildCSVColumnsAndRows.js'
 import { getExportFieldFunctions } from '../utilities/getExportFieldFunctions.js'
-import { getFlattenedFieldKeys } from '../utilities/getFlattenedFieldKeys.js'
-import { getSchemaColumns, mergeColumns } from '../utilities/getSchemaColumns.js'
 import { getSelect } from '../utilities/getSelect.js'
 import { removeDisabledFields } from '../utilities/removeDisabledFields.js'
 import { resolveLimit } from '../utilities/resolveLimit.js'
@@ -140,19 +138,7 @@ export const handlePreview = async (req: PayloadRequest): Promise<Response> => {
   const disabledFields =
     targetCollection.config.admin?.custom?.['plugin-import-export']?.disabledFields ?? []
 
-  // Compute schema-based columns for CSV (provides base ordering and handles empty exports)
-  const schemaColumns = isCSV
-    ? getSchemaColumns({
-        collectionConfig: targetCollection.config,
-        disabledFields,
-        fields,
-        locale: locale ?? undefined,
-        localeCodes,
-      })
-    : undefined
-
-  // columns will be finalized after data is available (merged with data-discovered columns)
-  let columns = schemaColumns
+  let columns: string[] | undefined
 
   // If we're beyond the effective limit (considering both user limit and maxLimit), return empty docs
   if (exportTotalDocs > 0 && previewStartIndex >= exportTotalDocs) {
@@ -206,53 +192,23 @@ export const handlePreview = async (req: PayloadRequest): Promise<Response> => {
   const exportHooks = targetCollection.config.custom?.['plugin-import-export']?.exportHooks
 
   if (isCSV) {
-    const possibleKeys = getFlattenedFieldKeys(targetCollection.config.flattenedFields, '', {
+    const csvResult = await buildCSVColumnsAndRowsAsync({
+      batchNumber: 1,
+      beforeHook: exportHooks?.before,
+      collectionConfig: targetCollection.config,
+      disabledFields,
+      docs: docs as Record<string, unknown>[],
+      exportFieldHooks,
+      fields,
+      locale: locale ?? undefined,
       localeCodes,
+      originalDocs: docs as Record<string, unknown>[],
+      req,
+      totalBatches: 1,
     })
 
-    // Flatten docs without padding yet. This preserves the exact keys produced by beforeExport hooks,
-    // allowing mergeColumns to detect which schema columns were replaced with derived ones.
-    transformed = docs.map((doc) =>
-      flattenObject({
-        data: doc,
-        exportFieldHooks,
-        fields,
-        format: 'csv',
-        req,
-      }),
-    )
-
-    transformed = await applyExportBeforeHook(exportHooks?.before, transformed, docs, 'csv', req)
-
-    if (schemaColumns && transformed.length > 0) {
-      const dataColumns: string[] = []
-      const seenCols = new Set<string>()
-      for (const row of transformed) {
-        for (const key of Object.keys(row)) {
-          if (!seenCols.has(key)) {
-            seenCols.add(key)
-            dataColumns.push(key)
-          }
-        }
-      }
-      const mergedColumns = mergeColumns(schemaColumns, dataColumns)
-      columns =
-        Boolean(exportHooks?.before) && transformed.length > 0
-          ? mergedColumns.filter((col) => dataColumns.includes(col))
-          : mergedColumns
-    }
-
-    // Pad rows with null for missing columns (uses merged columns, not raw schema)
-    if (!fields || fields.length === 0) {
-      const paddingKeys = columns ?? possibleKeys
-      for (const row of transformed) {
-        for (const key of paddingKeys) {
-          if (!(key in row)) {
-            row[key] = null
-          }
-        }
-      }
-    }
+    columns = csvResult.columns
+    transformed = csvResult.rows
   } else {
     transformed = docs.map((doc) => {
       // Apply field-level export hooks for JSON format
