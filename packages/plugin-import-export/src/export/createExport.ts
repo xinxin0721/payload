@@ -255,6 +255,11 @@ export const createExport = async (args: CreateExportArgs) => {
       throw new APIError(limitErrorMsg)
     }
 
+    const localeCodes =
+      locale === 'all' && payload.config.localization
+        ? payload.config.localization.localeCodes
+        : undefined
+
     // allColumns will be finalized after first batch (schema + data columns merged)
     let allColumns: string[] = []
     let columnsFinalized = false
@@ -310,11 +315,6 @@ export const createExport = async (args: CreateExportArgs) => {
 
         if (isCSV) {
           // --- CSV Streaming ---
-          const localeCodes =
-            locale === 'all' && payload.config.localization
-              ? payload.config.localization.localeCodes
-              : undefined
-
           const csvResult = await buildCSVColumnsAndRowsAsync({
             batchNumber: streamBatchNumber,
             beforeHook: exportHooks?.before,
