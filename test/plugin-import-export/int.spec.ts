@@ -486,7 +486,7 @@ describe('@payloadcms/plugin-import-export', () => {
       expect(data[0].array_1_field2).toStrictEqual('baz')
     })
 
-    it('should create a CSV file with columns matching the order of the fields array', async () => {
+    it('should create a CSV file with columns in schema definition order', async () => {
       const fields = ['id', 'group.value', 'group.array.field1', 'title', 'createdAt', 'updatedAt']
       const doc = await payload.create({
         collection: 'exports',
@@ -513,8 +513,9 @@ describe('@payloadcms/plugin-import-export', () => {
       const buffer = fs.readFileSync(expectedPath)
       const str = buffer.toString()
 
+      // Schema order: id, title, ..., group.value, group.array.field1, ..., createdAt, updatedAt
       expect(str.indexOf('id')).toBeLessThan(str.indexOf('title'))
-      expect(str.indexOf('group_value')).toBeLessThan(str.indexOf('title'))
+      expect(str.indexOf('title')).toBeLessThan(str.indexOf('group_value'))
       expect(str.indexOf('group_value')).toBeLessThan(str.indexOf('group_array'))
       expect(str.indexOf('title')).toBeLessThan(str.indexOf('createdAt'))
       expect(str.indexOf('createdAt')).toBeLessThan(str.indexOf('updatedAt'))
@@ -914,7 +915,7 @@ describe('@payloadcms/plugin-import-export', () => {
       expect(data[0].title).toBeDefined()
     })
 
-    it('should preserve user-specified field order in CSV export', async () => {
+    it('should produce columns in schema definition order in CSV export', async () => {
       const doc = await payload.create({
         collection: 'posts-export',
         user,
@@ -938,7 +939,7 @@ describe('@payloadcms/plugin-import-export', () => {
       expect(data.length).toBeGreaterThan(0)
 
       const columns = Object.keys(data[0])
-      expect(columns).toStrictEqual(['title', 'id', 'createdAt'])
+      expect(columns).toStrictEqual(['id', 'title', 'createdAt'])
     })
 
     it('should export polymorphic relationship fields to CSV', async () => {
@@ -1440,7 +1441,7 @@ describe('@payloadcms/plugin-import-export', () => {
         await payload.delete({ collection: 'pages', id: page.id })
       })
 
-      it('should respect custom field order with beforeExport field first and match preview column order', async () => {
+      it('should place derived columns after their parent in schema order and match preview column order', async () => {
         const page = await payload.create({
           collection: 'pages',
           data: {
@@ -1451,7 +1452,7 @@ describe('@payloadcms/plugin-import-export', () => {
           },
         })
 
-        // Put the beforeExport relationship field first
+        // Even though customRelationship is first in selection, schema order applies
         const fields = ['customRelationship', 'id', 'title', 'excerpt']
 
         // Export
@@ -1473,11 +1474,11 @@ describe('@payloadcms/plugin-import-export', () => {
         const data = await readCSV(csvPath)
         const exportColumns = Object.keys(data[0])
 
-        // Derived columns should be first since customRelationship was first in selection
-        expect(exportColumns[0]).toBe('customRelationship_id')
-        expect(exportColumns[1]).toBe('customRelationship_email')
-        expect(exportColumns[2]).toBe('id')
-        expect(exportColumns[3]).toBe('title')
+        // Schema order: id, title, ..., customRelationship (→ _id, _email), ..., excerpt
+        expect(exportColumns[0]).toBe('id')
+        expect(exportColumns[1]).toBe('title')
+        expect(exportColumns[2]).toBe('customRelationship_id')
+        expect(exportColumns[3]).toBe('customRelationship_email')
         expect(exportColumns[4]).toBe('excerpt')
 
         // Verify data is present
@@ -6969,6 +6970,8 @@ describe('@payloadcms/plugin-import-export', () => {
 
     it('should have matching column order between preview and export with selected fields', async () => {
       const selectedFields = ['title', 'id', 'createdAt']
+      // Schema order: id, title, ..., createdAt (regardless of user selection order)
+      const expectedColumnOrder = ['id', 'title', 'createdAt']
 
       const previewResponse: { columns: string[]; docs: unknown[] } = await restClient
         .POST('/posts-export/export-preview', {
@@ -7009,7 +7012,110 @@ describe('@payloadcms/plugin-import-export', () => {
       const exportColumns = Object.keys(exportData[0])
 
       expect(previewResponse.columns).toStrictEqual(exportColumns)
-      expect(exportColumns).toStrictEqual(selectedFields)
+      expect(exportColumns).toStrictEqual(expectedColumnOrder)
+    })
+
+    it('should have consistent column order and data alignment across preview, download, and save with group sub-fields and localized fields', async () => {
+      // Create a page with group values and localized content
+      const page = await payload.create({
+        collection: 'pages',
+        data: {
+          title: 'Column Consistency Test',
+          localized: { en: 'english value', es: 'spanish value' },
+          group: {
+            value: 'group-val',
+            ignore: 'ignored-val',
+          },
+          _status: 'published',
+        },
+      })
+
+      // Select group sub-field and localized field — group.value comes AFTER localized in schema
+      const selectedFields = ['group.value', 'localized']
+
+      // --- Preview ---
+      const previewResponse: { columns: string[]; docs: Record<string, unknown>[] } =
+        await restClient
+          .POST('/exports/export-preview', {
+            body: JSON.stringify({
+              collectionSlug: 'pages',
+              fields: selectedFields,
+              format: 'csv',
+              locale: 'all',
+              where: { id: { equals: page.id } },
+            }),
+            headers: {
+              'Content-Type': 'application/json',
+            },
+          })
+          .then((res) => res.json())
+
+      expect(previewResponse.columns).toBeDefined()
+      expect(previewResponse.columns.length).toBeGreaterThan(0)
+
+      // Schema order: localized is before group in the Pages schema,
+      // so localized_* columns should come before group_value
+      const localizedIdx = previewResponse.columns.indexOf('localized_en')
+      const groupIdx = previewResponse.columns.indexOf('group_value')
+      expect(localizedIdx).toBeLessThan(groupIdx)
+
+      // Verify preview data alignment: each doc should have values matching column keys
+      for (const doc of previewResponse.docs) {
+        if ('group_value' in doc) {
+          expect(doc.group_value).toBe('group-val')
+        }
+        if ('localized_en' in doc) {
+          expect(doc.localized_en).toBe('english value')
+        }
+        if ('localized_es' in doc) {
+          expect(doc.localized_es).toBe('spanish value')
+        }
+      }
+
+      // Unselected fields should not appear in columns
+      expect(previewResponse.columns).not.toContain('group_ignore')
+      expect(previewResponse.columns).not.toContain('title')
+
+      // --- Save (buffered export to collection) ---
+      let exportDoc = await payload.create({
+        collection: 'exports',
+        user,
+        data: {
+          collectionSlug: 'pages',
+          fields: selectedFields,
+          format: 'csv',
+          locale: 'all',
+          where: { id: { equals: page.id } },
+        },
+      })
+
+      await payload.jobs.run()
+
+      exportDoc = await payload.findByID({
+        collection: 'exports',
+        id: exportDoc.id,
+      })
+
+      expect(exportDoc.filename).toBeDefined()
+      const exportPath = path.join(dirname, './uploads', exportDoc.filename as string)
+      const exportData = await readCSV(exportPath)
+      const savedColumns = Object.keys(exportData[0])
+
+      // Preview and save must produce identical column order
+      expect(previewResponse.columns).toStrictEqual(savedColumns)
+
+      // Verify saved data alignment: header[i] maps to data[i] for each row
+      const row = exportData[0]
+      expect(row.group_value).toBe('group-val')
+      expect(row.localized_en).toBe('english value')
+      expect(row.localized_es).toBe('spanish value')
+
+      // Unselected fields must not appear in saved CSV
+      expect(row.group_ignore).toBeUndefined()
+      expect(row.title).toBeUndefined()
+
+      // Cleanup
+      await payload.delete({ collection: 'pages', id: page.id })
     })
   })
 

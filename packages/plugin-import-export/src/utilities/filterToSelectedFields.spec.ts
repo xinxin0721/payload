@@ -29,12 +29,12 @@ describe('filterToSelectedFields', () => {
       expect(result).toEqual(['dateWithTimezone', 'dateWithTimezone_tz'])
     })
 
-    it('should preserve user-specified ordering', () => {
+    it('should preserve schema definition ordering regardless of user selection order', () => {
       const columns = ['id', 'title', 'email', 'createdAt']
 
       const result = filterToSelectedFields(columns, ['email', 'title', 'id'])
 
-      expect(result).toEqual(['email', 'title', 'id'])
+      expect(result).toEqual(['id', 'title', 'email'])
     })
   })
 
@@ -117,6 +117,128 @@ describe('filterToSelectedFields', () => {
       const uniqueResult = [...new Set(result)]
 
       expect(result).toEqual(uniqueResult)
+    })
+  })
+
+  describe('group sub-fields with localized fields', () => {
+    it('should produce schema-ordered columns when selecting a group sub-field and a localized field', () => {
+      // Schema order: id, title, localized (expanded to _en, _es, _de, _he), group.value, group.ignore, ...
+      const columns = [
+        'id',
+        'title',
+        'localized_en',
+        'localized_es',
+        'localized_de',
+        'localized_he',
+        'group_value',
+        'group_ignore',
+        'createdAt',
+      ]
+
+      // User selects localized first, then group.value — but output should follow schema order
+      const result = filterToSelectedFields(columns, ['localized', 'group.value'])
+
+      expect(result).toEqual([
+        'localized_en',
+        'localized_es',
+        'localized_de',
+        'localized_he',
+        'group_value',
+      ])
+    })
+
+    it('should produce schema-ordered columns regardless of user selection order', () => {
+      const columns = [
+        'id',
+        'title',
+        'localized_en',
+        'localized_es',
+        'group_value',
+        'group_ignore',
+        'createdAt',
+      ]
+
+      // Selecting group.value first, then localized — should still follow schema order
+      const resultA = filterToSelectedFields(columns, ['group.value', 'localized'])
+      const resultB = filterToSelectedFields(columns, ['localized', 'group.value'])
+
+      // Both should produce the same schema-ordered result
+      expect(resultA).toEqual(resultB)
+      expect(resultA).toEqual(['localized_en', 'localized_es', 'group_value'])
+    })
+
+    it('should include all locale variants when a localized field is selected', () => {
+      const columns = [
+        'id',
+        'title_en',
+        'title_es',
+        'title_de',
+        'group_description_en',
+        'group_description_es',
+        'group_description_de',
+        'createdAt',
+      ]
+
+      const result = filterToSelectedFields(columns, ['group.description', 'title'])
+
+      expect(result).toEqual([
+        'title_en',
+        'title_es',
+        'title_de',
+        'group_description_en',
+        'group_description_es',
+        'group_description_de',
+      ])
+    })
+
+    it('should exclude unselected group sub-fields', () => {
+      const columns = [
+        'id',
+        'group_value',
+        'group_ignore',
+        'group_secret',
+        'localized_en',
+        'localized_es',
+        'createdAt',
+      ]
+
+      const result = filterToSelectedFields(columns, ['group.value', 'localized'])
+
+      // Schema order: group_value comes before localized in this schema
+      expect(result).toEqual(['group_value', 'localized_en', 'localized_es'])
+      expect(result).not.toContain('group_ignore')
+      expect(result).not.toContain('group_secret')
+    })
+
+    it('should handle multiple group sub-fields with localized fields in schema order', () => {
+      const columns = [
+        'id',
+        'localizedTitle_en',
+        'localizedTitle_es',
+        'meta_description',
+        'meta_keywords',
+        'meta_ogImage',
+        'localizedContent_en',
+        'localizedContent_es',
+        'createdAt',
+      ]
+
+      const result = filterToSelectedFields(columns, [
+        'meta.description',
+        'localizedContent',
+        'meta.keywords',
+        'localizedTitle',
+      ])
+
+      // Schema order, not user-selection order
+      expect(result).toEqual([
+        'localizedTitle_en',
+        'localizedTitle_es',
+        'meta_description',
+        'meta_keywords',
+        'localizedContent_en',
+        'localizedContent_es',
+      ])
     })
   })
 })

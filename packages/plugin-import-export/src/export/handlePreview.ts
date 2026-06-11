@@ -242,14 +242,14 @@ export const handlePreview = async (req: PayloadRequest): Promise<Response> => {
           : mergedColumns
     }
 
-    // Pad rows with null for missing columns (uses merged columns, not raw schema)
-    if (!fields || fields.length === 0) {
-      const paddingKeys = columns ?? possibleKeys
-      for (const row of transformed) {
-        for (const key of paddingKeys) {
-          if (!(key in row)) {
-            row[key] = null
-          }
+    // Pad rows with null for missing columns (uses merged columns, not raw schema).
+    // Always pad regardless of whether fields are selected, to ensure preview rows
+    // have the same key set and order as the columns array.
+    const paddingKeys = columns ?? possibleKeys
+    for (const row of transformed) {
+      for (const key of paddingKeys) {
+        if (!(key in row)) {
+          row[key] = null
         }
       }
     }

@@ -158,7 +158,7 @@ export const mergeColumns = (schemaColumns: string[], dataColumns: string[]): st
 
 /**
  * Filters schema columns to only include those matching user-selected fields.
- * Preserves the order specified by the user in selectedFields.
+ * Preserves schema definition order for consistency with mergeColumns and flattenObject.
  *
  * Container fields (groups, arrays, blocks) don't produce their own column, so we prefix-expand
  * to find their children (e.g., 'group' → 'group_name', 'group_age').
@@ -166,7 +166,6 @@ export const mergeColumns = (schemaColumns: string[], dataColumns: string[]): st
  * including siblings with similar prefixes (e.g., 'dateWithTimezone' won't pull 'dateWithTimezone_tz').
  */
 export function filterToSelectedFields(columns: string[], selectedFields: string[]): string[] {
-  const result: string[] = []
   const columnsSet = new Set(columns)
 
   // Convert selected fields to underscore notation patterns
@@ -179,25 +178,29 @@ export function filterToSelectedFields(columns: string[], selectedFields: string
     }
   })
 
-  // Iterate through user-specified fields in order to preserve their ordering
-  for (const pattern of patterns) {
-    const hasExactColumn = columnsSet.has(pattern.exact)
+  // A selected field is a "leaf" only when it has an exact column in the schema.
+  // Container fields (groups, arrays, blocks) have no column of their own, so they need prefix expansion.
+  const leafExactSet = new Set(
+    patterns.filter((p) => columnsSet.has(p.exact)).map((p) => p.exact),
+  )
 
-    if (hasExactColumn && !result.includes(pattern.exact)) {
-      result.push(pattern.exact)
+  // Iterate through schema columns in order to preserve schema definition ordering.
+  // This ensures consistency with mergeColumns (which uses schema columns as the base order)
+  // and with flattenObject + csv-stringify (which reorder data to match the column array).
+  return columns.filter((column) => {
+    // Exact match — always include
+    if (leafExactSet.has(column)) {
+      return true
     }
 
-    // Only prefix-expand if no exact column match exists (containers need expansion, leaves don't)
-    if (!hasExactColumn) {
-      for (const column of columns) {
-        if (column.startsWith(pattern.prefix)) {
-          if (!result.includes(column)) {
-            result.push(column)
-          }
-        }
+    // Prefix match — only for container fields (no exact column in schema).
+    // If a selected field has an exact column match, it's a leaf field and should NOT
+    // prefix-expand (e.g., selecting 'dateWithTimezone' must not pull 'dateWithTimezone_tz').
+    return patterns.some((pattern) => {
+      if (leafExactSet.has(pattern.exact)) {
+        return false // leaf field with exact match — skip prefix expansion
       }
-    }
-  }
-
-  return result
+      return column.startsWith(pattern.prefix)
+    })
+  })
 }
