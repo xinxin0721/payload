@@ -4837,7 +4837,7 @@ describe('@payloadcms/plugin-import-export', () => {
           // eslint-disable-next-line vitest/no-conditional-expect
           expect(issues).toHaveLength(1)
           // eslint-disable-next-line vitest/no-conditional-expect
-          expect(issues[0]?.row).toBe(3)
+          expect(issues[0]?.row).toBe(4) // CSV line 4 (header=line 1, error on 3rd data row)
         }
 
         await payload.delete({
@@ -4943,11 +4943,7 @@ describe('@payloadcms/plugin-import-export', () => {
           collection: 'custom-id-pages',
           where: {
             id: {
-              in: [
-                existingId,
-                `per-row-valid-1-${timestamp}`,
-                `per-row-valid-2-${timestamp}`,
-              ],
+              in: [existingId, `per-row-valid-1-${timestamp}`, `per-row-valid-2-${timestamp}`],
             },
           },
         })
