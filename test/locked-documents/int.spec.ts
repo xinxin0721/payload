@@ -11,6 +11,7 @@ import type { Post, User } from './payload-types.js'
 import { devUser } from '../credentials.js'
 import { initPayloadInt } from '../__helpers/shared/initPayloadInt.js'
 import { menuSlug } from './globals/Menu/index.js'
+import { handleFormStateLocking } from '../../packages/ui/src/utilities/handleFormStateLocking.js'
 import { pagesSlug, postsSlug } from './slugs.js'
 
 const lockedDocumentCollection = 'payload-locked-documents'
@@ -644,5 +645,167 @@ describe('Locked documents', () => {
 
     expect(docsFromLocksCollection.docs).toHaveLength(1)
     expect((docsFromLocksCollection.docs[0]?.user.value as User)?.id).toEqual(user.id)
+  })
+
+  describe('concurrent lock race condition', () => {
+    it('should resolve duplicate locks keeping only the earliest', async () => {
+      const racePost = await payload.create({
+        collection: postsSlug,
+        data: { text: 'race condition post' },
+      })
+
+      // Manually create two lock records to simulate a race condition
+      const lock1 = await payload.create({
+        collection: lockedDocumentCollection,
+        data: {
+          document: { relationTo: 'posts', value: racePost.id },
+          globalSlug: undefined,
+          user: { relationTo: 'users', value: user.id },
+        },
+      })
+
+      // Small delay to ensure different updatedAt timestamps
+      await wait(100)
+
+      const lock2 = await payload.create({
+        collection: lockedDocumentCollection,
+        data: {
+          document: { relationTo: 'posts', value: racePost.id },
+          globalSlug: undefined,
+          user: { relationTo: 'users', value: user2.id },
+        },
+      })
+
+      // Verify two locks exist before resolution
+      const beforeCount = await payload.find({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: racePost.id } },
+          ],
+        },
+      })
+      expect(beforeCount.docs.length).toBe(2)
+
+      // Simulate user2 calling handleFormStateLocking
+      const mockReq = {
+        payload,
+        user: user2,
+      } as any
+
+      const result = await handleFormStateLocking({
+        id: racePost.id,
+        collectionSlug: postsSlug,
+        req: mockReq,
+      })
+
+      // user2 should see that user1 holds the lock
+      expect(result.isLocked).toBe(true)
+      const lockedUserID =
+        typeof result.user === 'object' ? result.user.id : result.user
+      expect(lockedUserID).toBe(user.id)
+
+      // Only one lock should remain (user1's)
+      const afterCount = await payload.find({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: racePost.id } },
+          ],
+        },
+      })
+      expect(afterCount.docs.length).toBe(1)
+
+      const remainingLockOwner =
+        typeof afterCount.docs[0]?.user?.value === 'object'
+          ? afterCount.docs[0].user.value.id
+          : afterCount.docs[0]?.user?.value
+      expect(remainingLockOwner).toBe(user.id)
+
+      // Clean up
+      await payload.delete({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: racePost.id } },
+          ],
+        },
+      })
+      await payload.delete({ collection: postsSlug, id: racePost.id })
+    })
+
+    it('should let the current user keep their lock when they are the earliest', async () => {
+      const racePost2 = await payload.create({
+        collection: postsSlug,
+        data: { text: 'race condition post 2' },
+      })
+
+      // user1's lock is created first
+      await payload.create({
+        collection: lockedDocumentCollection,
+        data: {
+          document: { relationTo: 'posts', value: racePost2.id },
+          globalSlug: undefined,
+          user: { relationTo: 'users', value: user.id },
+        },
+      })
+
+      await wait(100)
+
+      // user2's lock is created second
+      await payload.create({
+        collection: lockedDocumentCollection,
+        data: {
+          document: { relationTo: 'posts', value: racePost2.id },
+          globalSlug: undefined,
+          user: { relationTo: 'users', value: user2.id },
+        },
+      })
+
+      // Simulate user1 calling handleFormStateLocking — user1 has the earliest lock
+      const mockReq = {
+        payload,
+        user: user,
+      } as any
+
+      const result = await handleFormStateLocking({
+        id: racePost2.id,
+        collectionSlug: postsSlug,
+        req: mockReq,
+      })
+
+      // user1 should see their own lock
+      expect(result.isLocked).toBe(true)
+      const lockedUserID =
+        typeof result.user === 'object' ? result.user.id : result.user
+      expect(lockedUserID).toBe(user.id)
+
+      // Only one lock should remain
+      const afterCount = await payload.find({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: racePost2.id } },
+          ],
+        },
+      })
+      expect(afterCount.docs.length).toBe(1)
+
+      // Clean up
+      await payload.delete({
+        collection: lockedDocumentCollection,
+        where: {
+          and: [
+            { 'document.relationTo': { equals: 'posts' } },
+            { 'document.value': { equals: racePost2.id } },
+          ],
+        },
+      })
+      await payload.delete({ collection: postsSlug, id: racePost2.id })
+    })
   })
 })

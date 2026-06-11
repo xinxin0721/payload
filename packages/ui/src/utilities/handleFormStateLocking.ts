@@ -16,6 +16,16 @@ type Result = {
 
 const lockDurationDefault = 300 // Default 5 minutes in seconds
 
+const extractUserID = (userValue: unknown): number | string | undefined => {
+  if (typeof userValue === 'object' && userValue !== null && 'id' in userValue) {
+    return (userValue as { id: number | string }).id
+  }
+  if (typeof userValue === 'string' || typeof userValue === 'number') {
+    return userValue
+  }
+  return undefined
+}
+
 export const handleFormStateLocking = async ({
   id,
   collectionSlug,
@@ -81,10 +91,7 @@ export const handleFormStateLocking = async ({
           user: lockedDocument.docs[0]?.user?.value,
         }
 
-        const lockOwnerID =
-          typeof lockedDocument.docs[0]?.user?.value === 'object'
-            ? lockedDocument.docs[0]?.user?.value?.id
-            : lockedDocument.docs[0]?.user?.value
+        const lockOwnerID = extractUserID(lockedDocument.docs[0]?.user?.value)
         // Should only update doc if the incoming / current user is also the owner of the locked doc
         if (updateLastEdited && req.user && lockOwnerID === req.user.id) {
           await req.payload.db.updateOne({
@@ -94,9 +101,57 @@ export const handleFormStateLocking = async ({
             returning: false,
           })
         }
+
+        // Race condition resolution: check for duplicate active locks
+        const allActiveLocks = await req.payload.find({
+          collection: 'payload-locked-documents',
+          depth: 1,
+          limit: 10,
+          overrideAccess: false,
+          pagination: false,
+          sort: 'updatedAt',
+          user: req.user,
+          where: lockedDocumentQuery,
+        })
+
+        if (allActiveLocks.docs && allActiveLocks.docs.length > 1) {
+          // Multiple active locks exist — race condition occurred
+          // Keep the earliest lock (first after sorting by updatedAt ascending)
+          const earliestLock = allActiveLocks.docs[0]
+          const earliestOwnerID = extractUserID(earliestLock?.user?.value)
+
+          if (earliestOwnerID !== req.user.id) {
+            // Current user lost the race — delete their lock(s)
+            for (const lock of allActiveLocks.docs) {
+              const ownerID = extractUserID(lock?.user?.value)
+              if (ownerID === req.user.id) {
+                await req.payload.db.deleteOne({
+                  id: lock.id,
+                  collection: 'payload-locked-documents',
+                })
+              }
+            }
+            // Return the winner's info
+            result = {
+              isLocked: true,
+              lastEditedAt: earliestLock.updatedAt,
+              user: earliestLock.user?.value,
+            }
+          } else {
+            // Current user won the race — delete other users' locks
+            for (const lock of allActiveLocks.docs) {
+              const ownerID = extractUserID(lock?.user?.value)
+              if (ownerID !== req.user.id) {
+                await req.payload.db.deleteOne({
+                  id: lock.id,
+                  collection: 'payload-locked-documents',
+                })
+              }
+            }
+          }
+        }
       } else {
         // If NO ACTIVE lock document exists, first delete any expired locks and then create a fresh lock
-        // Where updatedAt is older than the duration that is specified in the config
         let deleteExpiredLocksQuery
 
         if (collectionSlug) {
