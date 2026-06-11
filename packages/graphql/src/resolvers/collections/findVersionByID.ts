@@ -35,7 +35,7 @@ export function findVersionByIDResolver(collection: Collection): Resolver {
       depth: 0,
       req,
       select,
-      trash: args.trash,
+      trash: collection.config.trash ? args.trash : false,
     }
 
     const result = await findVersionByIDOperation(options)

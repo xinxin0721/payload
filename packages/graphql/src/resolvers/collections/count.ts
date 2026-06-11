@@ -31,7 +31,7 @@ export function countResolver(collection: Collection): Resolver {
     const options = {
       collection,
       req: isolateObjectProperty(req, 'transactionID'),
-      trash: args.trash,
+      trash: collection.config.trash ? args.trash : false,
       where: args.where,
     }
 

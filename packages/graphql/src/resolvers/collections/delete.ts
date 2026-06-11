@@ -50,7 +50,7 @@ export function getDeleteResolver<TSlug extends CollectionSlug>(
       collection,
       depth: 0,
       req: isolateObjectProperty(req, 'transactionID'),
-      trash: args.trash,
+      trash: collection.config.trash ? args.trash : false,
     }
 
     const result = await deleteByIDOperation(options)

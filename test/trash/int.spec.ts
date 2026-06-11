@@ -2220,6 +2220,296 @@ describe('trash', () => {
     })
   })
 
+  describe('REST vs GraphQL parity', () => {
+    describe('find - default behavior excludes trashed documents', () => {
+      it('REST: default find excludes trashed docs', async () => {
+        const res = await restClient.GET(`/${postsSlug}`)
+        const data = await res.json()
+        expect(data.docs).toHaveLength(1)
+        expect(data.docs[0].id).toBe(postsDocOne.id)
+        expect(data.docs[0].deletedAt).toBeFalsy()
+      })
+
+      it('GraphQL: default find excludes trashed docs', async () => {
+        const query = `query { Posts { docs { id deletedAt } } }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.data.Posts.docs).toHaveLength(1)
+        expect(res.data.Posts.docs[0].id).toBe(postsDocOne.id)
+        expect(res.data.Posts.docs[0].deletedAt).toBeNull()
+      })
+    })
+
+    describe('find - trash=true returns all documents', () => {
+      it('REST: find with trash=true returns all docs including trashed', async () => {
+        const res = await restClient.GET(`/${postsSlug}?trash=true`)
+        const data = await res.json()
+        expect(data.docs).toHaveLength(2)
+      })
+
+      it('GraphQL: find with trash=true returns all docs including trashed', async () => {
+        const query = `query { Posts(trash: true) { docs { id deletedAt } } }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.data.Posts.docs).toHaveLength(2)
+      })
+    })
+
+    describe('findByID - trashed document access', () => {
+      it('REST: findByID returns 404 for trashed doc without trash=true', async () => {
+        const res = await restClient.GET(`/${postsSlug}/${postsDocTwo.id}`)
+        expect(res.status).toBe(404)
+      })
+
+      it('GraphQL: findByID returns not found for trashed doc without trash=true', async () => {
+        const query = `query { Post(id: ${idToString(postsDocTwo.id, payload)}) { id } }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.errors?.[0]?.message).toMatch(/not found/i)
+      })
+
+      it('REST: findByID returns trashed doc with trash=true', async () => {
+        const res = await restClient.GET(`/${postsSlug}/${postsDocTwo.id}?trash=true`)
+        const data = await res.json()
+        expect(data?.id).toBe(postsDocTwo.id)
+        expect(data?.deletedAt).toBe(postsDocTwo.deletedAt)
+      })
+
+      it('GraphQL: findByID returns trashed doc with trash=true', async () => {
+        const query = `query { Post(id: ${idToString(postsDocTwo.id, payload)}, trash: true) { id deletedAt } }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.data.Post.id).toBe(postsDocTwo.id)
+        expect(res.data.Post.deletedAt).toBe(postsDocTwo.deletedAt)
+      })
+    })
+
+    describe('updateByID - cannot modify trashed doc without trash=true', () => {
+      it('REST: update trashed doc returns 404 without trash=true', async () => {
+        const res = await restClient.PATCH(`/${postsSlug}/${postsDocTwo.id}`, {
+          body: JSON.stringify({ title: 'Should Fail REST' }),
+        })
+        expect(res.status).toBe(404)
+      })
+
+      it('GraphQL: update trashed doc returns not found without trash=true', async () => {
+        const query = `mutation {
+          updatePost(id: ${idToString(postsDocTwo.id, payload)}, data: { title: "Should Fail GQL" }) {
+            id
+          }
+        }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.errors?.[0]?.message).toMatch(/not found/i)
+      })
+    })
+
+    describe('deleteByID - cannot delete trashed doc without trash=true', () => {
+      it('REST: delete trashed doc returns 404 without trash=true', async () => {
+        const res = await restClient.DELETE(`/${postsSlug}/${postsDocTwo.id}`)
+        expect(res.status).toBe(404)
+      })
+
+      it('GraphQL: delete trashed doc returns not found without trash=true', async () => {
+        const query = `mutation {
+          deletePost(id: ${idToString(postsDocTwo.id, payload)}) {
+            id
+          }
+        }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.errors?.[0]?.message).toMatch(/not found/i)
+      })
+    })
+
+    describe('count - parity between REST and GraphQL', () => {
+      it('REST: count excludes trashed docs by default', async () => {
+        const res = await restClient.GET(`/${postsSlug}/count`)
+        const data = await res.json()
+        expect(data.totalDocs).toBe(1)
+      })
+
+      it('GraphQL: count excludes trashed docs by default', async () => {
+        const query = `query { countPosts { totalDocs } }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.data.countPosts.totalDocs).toBe(1)
+      })
+
+      it('REST: count includes trashed docs with trash=true', async () => {
+        const res = await restClient.GET(`/${postsSlug}/count?trash=true`)
+        const data = await res.json()
+        expect(data.totalDocs).toBe(2)
+      })
+
+      it('GraphQL: count includes trashed docs with trash=true', async () => {
+        const query = `query { countPosts(trash: true) { totalDocs } }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.data.countPosts.totalDocs).toBe(2)
+      })
+    })
+
+    describe('access-controlled collection (RestrictedCollection)', () => {
+      const restrictedDocIDs: (number | string)[] = []
+
+      afterEach(async () => {
+        for (const id of restrictedDocIDs) {
+          try {
+            await payload.delete({
+              collection: restrictedCollectionSlug as CollectionSlug,
+              id,
+              trash: true,
+            })
+          } catch (_e) {
+            // Ignore cleanup errors
+          }
+        }
+        restrictedDocIDs.length = 0
+      })
+
+      it('REST: find excludes trashed docs from restricted collection by default', async () => {
+        const doc = await payload.create({
+          collection: restrictedCollectionSlug as CollectionSlug,
+          data: { title: 'REST parity restricted doc' },
+        })
+        restrictedDocIDs.push(doc.id)
+
+        // Trash the doc via local API (admin, bypasses access)
+        await payload.update({
+          collection: restrictedCollectionSlug as CollectionSlug,
+          id: doc.id,
+          data: { deletedAt: new Date().toISOString() },
+        })
+
+        const res = await restClient.GET(
+          `/${restrictedCollectionSlug}?where[title][equals]=REST parity restricted doc`,
+        )
+        const data = await res.json()
+        expect(data.docs).toHaveLength(0)
+      })
+
+      it('GraphQL: find excludes trashed docs from restricted collection by default', async () => {
+        const doc = await payload.create({
+          collection: restrictedCollectionSlug as CollectionSlug,
+          data: { title: 'GQL parity restricted doc' },
+        })
+        restrictedDocIDs.push(doc.id)
+
+        // Trash the doc via local API (admin, bypasses access)
+        await payload.update({
+          collection: restrictedCollectionSlug as CollectionSlug,
+          id: doc.id,
+          data: { deletedAt: new Date().toISOString() },
+        })
+
+        const query = `query {
+          RestrictedCollections(where: { title: { equals: "GQL parity restricted doc" } }) {
+            docs { id deletedAt }
+          }
+        }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.data.RestrictedCollections.docs).toHaveLength(0)
+      })
+
+      it('REST: regular user can find trashed restricted doc with trash=true (read access applies)', async () => {
+        const doc = await payload.create({
+          collection: restrictedCollectionSlug as CollectionSlug,
+          data: { title: 'REST parity trashed doc' },
+        })
+        restrictedDocIDs.push(doc.id)
+
+        // Trash the doc
+        await payload.update({
+          collection: restrictedCollectionSlug as CollectionSlug,
+          id: doc.id,
+          data: { deletedAt: new Date().toISOString() },
+        })
+
+        const res = await restClient.GET(
+          `/${restrictedCollectionSlug}?trash=true&where[title][equals]=REST parity trashed doc`,
+        )
+        const data = await res.json()
+        // The doc should be visible with trash=true since read access defaults to allow all
+        expect(data.docs).toHaveLength(1)
+        expect(data.docs[0].id).toBe(doc.id)
+      })
+
+      it('GraphQL: regular user can find trashed restricted doc with trash=true (same read access)', async () => {
+        const doc = await payload.create({
+          collection: restrictedCollectionSlug as CollectionSlug,
+          data: { title: 'GQL parity trashed doc' },
+        })
+        restrictedDocIDs.push(doc.id)
+
+        // Trash the doc
+        await payload.update({
+          collection: restrictedCollectionSlug as CollectionSlug,
+          id: doc.id,
+          data: { deletedAt: new Date().toISOString() },
+        })
+
+        const query = `query {
+          RestrictedCollections(
+            trash: true
+            where: { title: { equals: "GQL parity trashed doc" } }
+          ) {
+            docs { id deletedAt }
+          }
+        }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        // Same behavior as REST - read access defaults to allow all
+        expect(res.data.RestrictedCollections.docs).toHaveLength(1)
+        expect(res.data.RestrictedCollections.docs[0].id).toBe(doc.id)
+      })
+    })
+
+    describe('GraphQL schema: trash argument not available for non-trash collections', () => {
+      it('should reject GraphQL query with trash argument on a non-trash collection', async () => {
+        const query = `query { Pages(trash: true) { docs { id } } }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        // GraphQL should reject this because Pages has trash: false, so trash arg is not in schema
+        expect(res.errors).toBeDefined()
+        expect(res.errors.length).toBeGreaterThan(0)
+      })
+
+      it('should reject GraphQL findByID with trash argument on a non-trash collection', async () => {
+        const query = `query { Page(id: "nonexistent", trash: true) { id } }`
+        const res = await restClient
+          .GRAPHQL_POST({ body: JSON.stringify({ query }) })
+          .then((r) => r.json())
+
+        expect(res.errors).toBeDefined()
+        expect(res.errors.length).toBeGreaterThan(0)
+      })
+    })
+  })
+
   describe('Relationship population', () => {
     const createdPageIDs: (number | string)[] = []
 

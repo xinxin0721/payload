@@ -62,7 +62,7 @@ export function findResolver(collection: Collection): Resolver {
       req,
       select,
       sort: sort && typeof sort === 'string' ? sort.split(',') : undefined,
-      trash: args.trash,
+      trash: collection.config.trash ? args.trash : false,
       where: args.where,
     }
 

@@ -49,7 +49,7 @@ export function findByIDResolver<TSlug extends CollectionSlug>(
       draft: args.draft,
       req,
       select,
-      trash: args.trash,
+      trash: collection.config.trash ? args.trash : false,
     }
 
     const result = await findByIDOperation(options)
