@@ -808,6 +808,66 @@ describe('Locked Documents', () => {
       // fields should be readOnly / disabled
       await expect(page.locator('#field-customTextServer')).toBeDisabled()
     })
+
+    test('should disable form fields when document is locked by another user regardless of modal', async () => {
+      await page.goto(postsUrl.edit(postDoc.id))
+
+      const modalContainer = page.locator('.payload__modal-container')
+      await expect(modalContainer).toBeVisible()
+
+      // Even before interacting with modal, fields should be disabled
+      await expect(page.locator('#field-text')).toBeDisabled()
+
+      // Save buttons should be hidden
+      await expect(page.locator('#action-save-draft')).toBeHidden()
+      await expect(page.locator('#action-save')).toBeHidden()
+      await expect(page.locator('.doc-controls__popup')).toBeHidden()
+    })
+
+    test('should re-enable form after take over from modal', async () => {
+      await page.goto(postsUrl.edit(postDoc.id))
+
+      const modalContainer = page.locator('.payload__modal-container')
+      await expect(modalContainer).toBeVisible()
+
+      // Fields should be disabled before take over
+      await expect(page.locator('#field-text')).toBeDisabled()
+
+      // Click Take Over
+      await page.locator('#document-locked-confirm').click()
+
+      // After take over, fields should be enabled
+      await expect(page.locator('#field-text')).toBeEnabled()
+
+      // Save button should be visible
+      await expect(
+        page.locator('#action-save-draft').or(page.locator('#action-save')),
+      ).toBeVisible()
+    })
+
+    test('should re-enable form after take over from within document', async () => {
+      await page.goto(postsUrl.edit(postDoc.id))
+
+      const modalContainer = page.locator('.payload__modal-container')
+      await expect(modalContainer).toBeVisible()
+
+      // Click View Read Only first
+      await page.locator('#document-locked-view-read-only').click()
+
+      // Fields should be disabled in read-only mode
+      await expect(page.locator('#field-text')).toBeDisabled()
+
+      // Click Take Over button within the document
+      await page.locator('#take-over').click()
+
+      // After take over, fields should be enabled
+      await expect(page.locator('#field-text')).toBeEnabled()
+
+      // Save button should be visible
+      await expect(
+        page.locator('#action-save-draft').or(page.locator('#action-save')),
+      ).toBeVisible()
+    })
   })
 
   describe('document take over - modal - incoming user', () => {
