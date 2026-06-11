@@ -51,6 +51,10 @@ export const handleFormStateLocking = async ({
       ? req.payload.collections?.[collectionSlug]?.config.lockDocuments
       : req.payload.config.globals.find((g) => g.slug === globalSlug)?.lockDocuments
 
+    if (lockDocumentsProp === false) {
+      return result
+    }
+
     const lockDuration =
       typeof lockDocumentsProp === 'object' ? lockDocumentsProp.duration : lockDurationDefault
     const lockDurationInMilliseconds = lockDuration * 1000

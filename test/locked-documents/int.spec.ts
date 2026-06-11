@@ -1,15 +1,15 @@
 import type { Payload, SanitizedCollectionConfig, SanitizedGlobalConfig } from 'payload'
-import { describe, beforeAll, afterAll, afterEach, it, expect } from 'vitest'
 
 import path from 'path'
 import { Locked, NotFound } from 'payload'
 import { wait } from 'payload/shared'
 import { fileURLToPath } from 'url'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import type { Post, User } from './payload-types.js'
 
-import { devUser } from '../credentials.js'
 import { initPayloadInt } from '../__helpers/shared/initPayloadInt.js'
+import { devUser } from '../credentials.js'
 import { menuSlug } from './globals/Menu/index.js'
 import { pagesSlug, postsSlug } from './slugs.js'
 
@@ -170,14 +170,12 @@ describe('Locked documents', () => {
     expect(updateLockedDoc.text).toEqual('updated post 2')
 
     // Check to make sure the document does not exist in payload-locked-documents anymore
-    try {
-      await payload.findByID({
+    await expect(
+      payload.findByID({
         collection: lockedDocumentCollection,
         id: lockedDocInstance.id,
-      })
-    } catch (error) {
-      expect(error).toBeInstanceOf(NotFound)
-    }
+      }),
+    ).rejects.toThrow(NotFound)
 
     const docsFromLocksCollection = await payload.find({
       collection: lockedDocumentCollection,
@@ -226,14 +224,12 @@ describe('Locked documents', () => {
     expect(updateGlobalLockedDoc.globalText).toEqual('global text 2')
 
     // Check to make sure the document does not exist in payload-locked-documents anymore
-    try {
-      await payload.findByID({
+    await expect(
+      payload.findByID({
         collection: lockedDocumentCollection,
         id: lockedGlobalInstance.id,
-      })
-    } catch (error) {
-      expect(error).toBeInstanceOf(NotFound)
-    }
+      }),
+    ).rejects.toThrow(NotFound)
 
     const docsFromLocksCollection = await payload.find({
       collection: lockedDocumentCollection,
@@ -271,19 +267,16 @@ describe('Locked documents', () => {
       },
     })
 
-    try {
-      await payload.update({
+    await expect(
+      payload.update({
         collection: postsSlug,
         data: {
           text: 'updated post',
         },
         overrideLock: false, // necessary to trigger the lock check
         id: newPost.id,
-      })
-    } catch (error: any) {
-      expect(error).toBeInstanceOf(Locked)
-      expect(error.message).toMatch(/currently locked by another user and cannot be updated/)
-    }
+      }),
+    ).rejects.toThrow(Locked)
 
     const updatedPost = await payload.findByID({
       collection: postsSlug,
@@ -308,18 +301,15 @@ describe('Locked documents', () => {
       },
     })
 
-    try {
-      await payload.updateGlobal({
+    await expect(
+      payload.updateGlobal({
         data: {
           globalText: 'updated global text',
         },
         overrideLock: false, // necessary to trigger the lock check
         slug: menuSlug,
-      })
-    } catch (error: any) {
-      expect(error).toBeInstanceOf(Locked)
-      expect(error.message).toMatch(/currently locked by another user and cannot be updated/)
-    }
+      }),
+    ).rejects.toThrow(Locked)
 
     const updatedGlobalMenu = await payload.findGlobal({
       slug: menuSlug,
@@ -354,16 +344,13 @@ describe('Locked documents', () => {
       },
     })
 
-    try {
-      await payload.delete({
+    await expect(
+      payload.delete({
         collection: postsSlug,
         id: newPost3.id,
         overrideLock: false, // necessary to trigger the lock check
-      })
-    } catch (error: any) {
-      expect(error).toBeInstanceOf(Locked)
-      expect(error.message).toMatch(/currently locked and cannot be deleted/)
-    }
+      }),
+    ).rejects.toThrow(Locked)
 
     const findPostDocs = await payload.find({
       collection: postsSlug,
@@ -420,14 +407,12 @@ describe('Locked documents', () => {
     expect(findPostDocs.docs).toHaveLength(0)
 
     // Check to make sure the document does not exist in payload-locked-documents anymore
-    try {
-      await payload.findByID({
+    await expect(
+      payload.findByID({
         collection: lockedDocumentCollection,
         id: lockedDocInstance.id,
-      })
-    } catch (error) {
-      expect(error).toBeInstanceOf(NotFound)
-    }
+      }),
+    ).rejects.toThrow(NotFound)
 
     const docsFromLocksCollection = await payload.find({
       collection: lockedDocumentCollection,
@@ -476,14 +461,12 @@ describe('Locked documents', () => {
     expect(updateLockedDoc.text).toEqual('updated post 5')
 
     // Check to make sure the document does not exist in payload-locked-documents anymore
-    try {
-      await payload.findByID({
+    await expect(
+      payload.findByID({
         collection: lockedDocumentCollection,
         id: lockedDocInstance.id,
-      })
-    } catch (error) {
-      expect(error).toBeInstanceOf(NotFound)
-    }
+      }),
+    ).rejects.toThrow(NotFound)
 
     const docsFromLocksCollection = await payload.find({
       collection: lockedDocumentCollection,
@@ -523,14 +506,12 @@ describe('Locked documents', () => {
     expect(updateGlobalLockedDoc.globalText).toEqual('updated global text 2')
 
     // Check to make sure the document does not exist in payload-locked-documents anymore
-    try {
-      await payload.findByID({
+    await expect(
+      payload.findByID({
         collection: lockedDocumentCollection,
         id: lockedGlobalInstance.id,
-      })
-    } catch (error) {
-      expect(error).toBeInstanceOf(NotFound)
-    }
+      }),
+    ).rejects.toThrow(NotFound)
 
     const docsFromLocksCollection = await payload.find({
       collection: lockedDocumentCollection,
@@ -584,14 +565,12 @@ describe('Locked documents', () => {
     expect(findPostDocs.docs).toHaveLength(0)
 
     // Check to make sure the document does not exist in payload-locked-documents anymore
-    try {
-      await payload.findByID({
+    await expect(
+      payload.findByID({
         collection: lockedDocumentCollection,
         id: lockedDocInstance.id,
-      })
-    } catch (error) {
-      expect(error).toBeInstanceOf(NotFound)
-    }
+      }),
+    ).rejects.toThrow(NotFound)
 
     const docsFromLocksCollection = await payload.find({
       collection: lockedDocumentCollection,
@@ -644,5 +623,55 @@ describe('Locked documents', () => {
 
     expect(docsFromLocksCollection.docs).toHaveLength(1)
     expect((docsFromLocksCollection.docs[0]?.user.value as User)?.id).toEqual(user.id)
+  })
+
+  it('should not create lock records for lockDocuments=false collections', async () => {
+    const page = await payload.create({
+      collection: pagesSlug,
+      data: {
+        text: 'test page for lock check',
+      },
+    })
+
+    // Pages collection has lockDocuments: false
+    // Verify no lock records exist for this document
+    const lockedDocs = await payload.find({
+      collection: lockedDocumentCollection,
+      where: {
+        and: [
+          { 'document.relationTo': { equals: pagesSlug } },
+          { 'document.value': { equals: page.id } },
+        ],
+      },
+    })
+
+    expect(lockedDocs.docs).toHaveLength(0)
+
+    // Update the page - should still not create lock records
+    await payload.update({
+      collection: pagesSlug,
+      id: page.id,
+      data: {
+        text: 'updated page',
+      },
+    })
+
+    const lockedDocsAfterUpdate = await payload.find({
+      collection: lockedDocumentCollection,
+      where: {
+        and: [
+          { 'document.relationTo': { equals: pagesSlug } },
+          { 'document.value': { equals: page.id } },
+        ],
+      },
+    })
+
+    expect(lockedDocsAfterUpdate.docs).toHaveLength(0)
+
+    // Clean up
+    await payload.delete({
+      collection: pagesSlug,
+      id: page.id,
+    })
   })
 })
