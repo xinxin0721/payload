@@ -11,6 +11,7 @@ import { parseJSON } from '../utilities/parseJSON.js'
 import { removeDisabledFields } from '../utilities/removeDisabledFields.js'
 import { unflattenObject } from '../utilities/unflattenObject.js'
 import { createImportBatchProcessor } from './batchProcessor.js'
+import { extractErrorMessage } from '../utilities/useBatchProcessor.js'
 
 export type ImportMode = 'create' | 'update' | 'upsert'
 
@@ -133,6 +134,9 @@ export const createImport = async ({
   // Parse the file data
   let originalDocs: Record<string, unknown>[] | undefined
   let documents: Record<string, unknown>[]
+  const rowNumbers: number[] = [] // Pre-computed row numbers for each document
+  const parseErrors: ImportResult['errors'] = []
+
   if (format === 'csv') {
     const rawData = await parseCSV({
       data: file.data,
@@ -140,44 +144,72 @@ export const createImport = async ({
     })
 
     originalDocs = rawData
-    documents = rawData
+    documents = []
 
-    // Unflatten CSV data
-    documents = documents
-      .map((doc) => {
+    // Unflatten CSV data with per-row error handling
+    for (let i = 0; i < rawData.length; i++) {
+      const rowNumber = i + 2 // CSV: header=line 1, first data row=line 2
+      try {
         const unflattened = unflattenObject({
-          data: doc,
+          data: rawData[i]!,
           fields: collectionConfig.flattenedFields ?? [],
           format,
           importFieldHooks,
           req,
         })
-        return unflattened ?? {}
-      })
-      .filter((doc) => doc && Object.keys(doc).length > 0)
+        if (unflattened && Object.keys(unflattened).length > 0) {
+          documents.push(unflattened)
+          rowNumbers.push(rowNumber)
+        }
+      } catch (err) {
+        parseErrors.push({
+          doc: rawData[i] || {},
+          error: extractErrorMessage(err),
+          index: i,
+          rowNumber,
+        })
+      }
+    }
 
     if (debug) {
       req.payload.logger.debug({
         documentCount: documents.length,
         msg: 'After unflattening CSV',
+        parseErrors: parseErrors.length,
         rawDataCount: rawData.length,
       })
     }
   } else {
     const parsedDocs = parseJSON({ data: file.data, req })
     originalDocs = parsedDocs
-    // Apply field-level import hooks for JSON format
-    documents = parsedDocs.map((doc) =>
-      applyFieldHooks({
-        type: 'beforeImport',
-        data: doc,
-        fieldHooks: importFieldHooks,
-        fields: collectionConfig.flattenedFields ?? [],
-        format,
-        operation: 'import',
-        req,
-      }),
-    )
+    documents = []
+
+    // Apply field-level import hooks for JSON format with per-row error handling
+    for (let i = 0; i < parsedDocs.length; i++) {
+      const rowNumber = i + 1 // JSON: first element=line 1
+      try {
+        const doc = applyFieldHooks({
+          type: 'beforeImport',
+          data: parsedDocs[i]!,
+          fieldHooks: importFieldHooks,
+          fields: collectionConfig.flattenedFields ?? [],
+          format,
+          operation: 'import',
+          req,
+        })
+        if (doc && Object.keys(doc).length > 0) {
+          documents.push(doc)
+          rowNumbers.push(rowNumber)
+        }
+      } catch (err) {
+        parseErrors.push({
+          doc: parsedDocs[i] || {},
+          error: extractErrorMessage(err),
+          index: i,
+          rowNumber,
+        })
+      }
+    }
   }
 
   if (debug) {
@@ -222,6 +254,8 @@ export const createImport = async ({
   })
 
   const totalBatches = documents.length > 0 ? Math.ceil(documents.length / batchSize) : 1
+  // Total rows = original file row count (including rows that failed parsing)
+  const totalRows = originalDocs?.length ?? 0
 
   // Process import with batch processor
   const result = await processor.processImport({
@@ -232,8 +266,11 @@ export const createImport = async ({
     importMode,
     matchField,
     originalDocs,
+    parseErrors,
     req,
+    rowNumbers,
     totalBatches,
+    totalRows,
     user,
   })
 
