@@ -33,6 +33,8 @@ export type ImportResult = {
     doc: Record<string, unknown>
     error: string
     index: number
+    /** 1-indexed physical line number in the source file (CSV: header=line 1, data starts at line 2) */
+    rowNumber: number
   }>
   imported: number
   total: number
