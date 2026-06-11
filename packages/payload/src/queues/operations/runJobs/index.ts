@@ -291,6 +291,76 @@ export const runJobs = async (args: RunJobsArgs): Promise<RunJobsResult> => {
     jobs = jobsToRun
   }
 
+  // Cross-batch concurrency conflict detection:
+  // When multiple runJobs() calls execute concurrently, each may pick up a job
+  // with the same concurrencyKey because the pre-query check (above) and the
+  // updateJobs call are not atomic. This step re-checks the database for any
+  // processing jobs sharing a concurrencyKey with our batch and deterministically
+  // releases duplicates (keeping the earliest-created job per key).
+  if (jobsConfig.enableConcurrencyControl) {
+    const concurrencyKeysInBatch = new Set<string>()
+    for (const job of jobs) {
+      if (job.concurrencyKey) {
+        concurrencyKeysInBatch.add(job.concurrencyKey)
+      }
+    }
+
+    if (concurrencyKeysInBatch.size > 0) {
+      const allProcessingWithSameKeys = await payload.db.find({
+        collection: jobsCollectionSlug,
+        limit: 0,
+        pagination: false,
+        req: { transactionID: undefined },
+        select: {
+          concurrencyKey: true,
+        },
+        sort: 'createdAt',
+        where: {
+          and: [
+            { processing: { equals: true } },
+            { concurrencyKey: { in: [...concurrencyKeysInBatch] } },
+          ],
+        },
+      })
+
+      // First doc per key (earliest createdAt) wins — deterministic across workers
+      const winnerByKey = new Map<string, number | string>()
+      if (allProcessingWithSameKeys?.docs) {
+        for (const doc of allProcessingWithSameKeys.docs) {
+          const key = (doc as Job).concurrencyKey
+          if (key && !winnerByKey.has(key)) {
+            winnerByKey.set(key, doc.id)
+          }
+        }
+      }
+
+      const crossBatchRelease: Job[] = []
+      const crossBatchKeep: Job[] = []
+      for (const job of jobs) {
+        if (job.concurrencyKey) {
+          const winnerId = winnerByKey.get(job.concurrencyKey)
+          if (winnerId !== undefined && job.id !== winnerId) {
+            crossBatchRelease.push(job)
+          } else {
+            crossBatchKeep.push(job)
+          }
+        } else {
+          crossBatchKeep.push(job)
+        }
+      }
+
+      if (crossBatchRelease.length > 0) {
+        await updateJobs({
+          data: { processing: false },
+          req,
+          returning: false,
+          where: { id: { in: crossBatchRelease.map((j) => j.id) } },
+        })
+        jobs = crossBatchKeep
+      }
+    }
+  }
+
   if (!jobs.length) {
     return {
       noJobsRemaining: false,

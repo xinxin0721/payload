@@ -2702,6 +2702,59 @@ describe('Queues - Payload', () => {
         expect(middleJobFinal).toBeNull()
       })
     })
+
+    it('should not allow concurrent execution of same-key jobs when runJobs is called concurrently', async () => {
+      payload.config.jobs.deleteJobOnComplete = false
+
+      // Queue two jobs with the SAME concurrencyKey and a delay so they overlap
+      const job1 = await payload.jobs.queue({
+        workflow: 'exclusiveConcurrency',
+        input: { resourceId: 'concurrent-run-test', delayMs: 300 },
+      })
+
+      const job2 = await payload.jobs.queue({
+        workflow: 'exclusiveConcurrency',
+        input: { resourceId: 'concurrent-run-test', delayMs: 300 },
+      })
+
+      // Call runJobs concurrently — both calls may try to claim one job each
+      await Promise.all([
+        payload.jobs.run({ silent: true, limit: 1 }),
+        payload.jobs.run({ silent: true, limit: 1 }),
+      ])
+
+      // Only one job should have completed; the other must remain pending
+      const job1After = await payload.findByID({
+        collection: 'payload-jobs',
+        id: job1.id,
+      })
+      const job2After = await payload.findByID({
+        collection: 'payload-jobs',
+        id: job2.id,
+      })
+
+      const completedCount = [job1After, job2After].filter((j) => j.completedAt).length
+      expect(completedCount).toBe(1)
+
+      // The pending job must not be stuck in processing
+      const pendingJob = [job1After, job2After].find((j) => !j.completedAt)!
+      expect(pendingJob.processing).toBe(false)
+
+      // Run again — the second job should now complete
+      await payload.jobs.run({ silent: true, limit: 1 })
+
+      const job1Final = await payload.findByID({
+        collection: 'payload-jobs',
+        id: job1.id,
+      })
+      const job2Final = await payload.findByID({
+        collection: 'payload-jobs',
+        id: job2.id,
+      })
+
+      expect(job1Final.completedAt).toBeDefined()
+      expect(job2Final.completedAt).toBeDefined()
+    })
   })
 
   describe('cron recovery', () => {
