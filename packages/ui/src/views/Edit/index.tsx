@@ -192,8 +192,17 @@ export function DefaultEditView({
   const lockExpiryTime = lastUpdateTime + lockDurationInMilliseconds
   const isLockExpired = Date.now() > lockExpiryTime
 
+  const isLockedByOtherUser =
+    documentIsLocked &&
+    currentEditor &&
+    (typeof currentEditor === 'object'
+      ? currentEditor.id !== user?.id
+      : currentEditor !== user?.id) &&
+    !isLockExpired
+
   const preventLeaveWithoutSaving =
     !isReadOnlyForIncomingUser &&
+    !isLockedByOtherUser &&
     (typeof disableLeaveWithoutSaving !== 'undefined'
       ? !disableLeaveWithoutSaving
       : !autosaveEnabled)
@@ -628,7 +637,13 @@ export function DefaultEditView({
         <Form
           action={action}
           className={`${baseClass}__form`}
-          disabled={isReadOnlyForIncomingUser || isInitializing || !hasSavePermission || isTrashed}
+          disabled={
+            isReadOnlyForIncomingUser ||
+            isLockedByOtherUser ||
+            isInitializing ||
+            !hasSavePermission ||
+            isTrashed
+          }
           disableSuccessStatus={!isEditing && depth < 2 && redirectAfterCreate !== false}
           disableValidationOnSubmit={!validateBeforeSubmit}
           initialState={!isInitializing && initialState}
@@ -755,7 +770,7 @@ export function DefaultEditView({
               })
             }
             permissions={docPermissions}
-            readOnlyForIncomingUser={isReadOnlyForIncomingUser}
+            readOnlyForIncomingUser={isReadOnlyForIncomingUser || isLockedByOtherUser}
             redirectAfterDelete={redirectAfterDelete}
             redirectAfterDuplicate={redirectAfterDuplicate}
             redirectAfterRestore={redirectAfterRestore}
@@ -816,7 +831,12 @@ export function DefaultEditView({
                 fields={docConfig.fields}
                 forceSidebarWrap={isLivePreviewing}
                 isTrashed={isTrashed}
-                readOnly={isReadOnlyForIncomingUser || !hasSavePermission || isTrashed}
+                readOnly={
+                  isReadOnlyForIncomingUser ||
+                  isLockedByOtherUser ||
+                  !hasSavePermission ||
+                  isTrashed
+                }
                 schemaPathSegments={schemaPathSegments}
               />
               {AfterDocument}
