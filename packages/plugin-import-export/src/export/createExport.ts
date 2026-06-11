@@ -6,6 +6,7 @@ import { APIError } from 'payload'
 import { Readable } from 'stream'
 
 import { applyFieldHooks } from '../utilities/applyFieldHooks.js'
+import { buildCSVColumnsAndRowsAsync } from '../utilities/buildCSVColumnsAndRows.js'
 import { buildDisabledFieldRegex } from '../utilities/buildDisabledFieldRegex.js'
 import { flattenObject } from '../utilities/flattenObject.js'
 import { getExportFieldFunctions } from '../utilities/getExportFieldFunctions.js'
@@ -254,30 +255,6 @@ export const createExport = async (args: CreateExportArgs) => {
       throw new APIError(limitErrorMsg)
     }
 
-    // Get schema-based columns first (provides base ordering and handles empty exports)
-    let schemaColumns: string[] = []
-    if (isCSV) {
-      const localeCodes =
-        locale === 'all' && payload.config.localization
-          ? payload.config.localization.localeCodes
-          : undefined
-
-      schemaColumns = getSchemaColumns({
-        collectionConfig,
-        disabledFields,
-        fields,
-        locale,
-        localeCodes,
-      })
-
-      if (debug) {
-        req.payload.logger.debug({
-          columnCount: schemaColumns.length,
-          msg: 'Schema-based column inference complete',
-        })
-      }
-    }
-
     // allColumns will be finalized after first batch (schema + data columns merged)
     let allColumns: string[] = []
     let columnsFinalized = false
@@ -333,66 +310,37 @@ export const createExport = async (args: CreateExportArgs) => {
 
         if (isCSV) {
           // --- CSV Streaming ---
-          const batchRows = result.docs.map((doc) =>
-            filterDisabledCSV(
-              flattenObject({
-                data: doc as Record<string, unknown>,
-                fields,
-                format,
-                exportFieldHooks,
-                req,
-              }),
-            ),
-          )
+          const localeCodes =
+            locale === 'all' && payload.config.localization
+              ? payload.config.localization.localeCodes
+              : undefined
 
-          const originalDocs = result.docs as Record<string, unknown>[]
-          let batchRowsToWrite = batchRows
-          if (exportHooks?.before && batchRows.length > 0) {
-            batchRowsToWrite = await exportHooks.before({
-              batchNumber: streamBatchNumber,
-              data: batchRows,
-              format,
-              originalData: originalDocs,
-              req,
-              totalBatches,
-            })
-          }
+          const csvResult = await buildCSVColumnsAndRowsAsync({
+            batchNumber: streamBatchNumber,
+            beforeHook: exportHooks?.before,
+            collectionConfig,
+            disabledFields,
+            docs: result.docs as Record<string, unknown>[],
+            exportFieldHooks,
+            fields,
+            locale,
+            localeCodes,
+            originalDocs: result.docs as Record<string, unknown>[],
+            req,
+            totalBatches,
+          })
 
-          // On first batch, discover additional columns from data and merge with schema
+          // On first batch, lock in the column order
           if (!columnsFinalized) {
-            const dataColumns: string[] = []
-            const seenCols = new Set<string>()
-            for (const row of batchRowsToWrite) {
-              for (const key of Object.keys(row)) {
-                if (!seenCols.has(key)) {
-                  seenCols.add(key)
-                  dataColumns.push(key)
-                }
-              }
-            }
-            // Merge schema columns with data-discovered columns.
-            // When a before hook is active and rows exist, restrict to columns actually present
-            // in the data so that the hook can remove fields by not returning them.
-            const mergedColumns = mergeColumns(schemaColumns, dataColumns)
-            allColumns =
-              Boolean(exportHooks?.before) && batchRowsToWrite.length > 0
-                ? mergedColumns.filter((col) => dataColumns.includes(col))
-                : mergedColumns
+            allColumns = csvResult.columns
             columnsFinalized = true
-
-            if (debug) {
-              req.payload.logger.debug({
-                dataColumnsCount: dataColumns.length,
-                finalColumnsCount: allColumns.length,
-                msg: 'Merged schema and data columns',
-              })
-            }
           }
 
-          const paddedRows = batchRowsToWrite.map((row) => {
+          // Use the locked-in allColumns to ensure consistent column order across batches
+          const paddedRows = csvResult.rows.map((row) => {
             const fullRow: Record<string, unknown> = {}
             for (const col of allColumns) {
-              fullRow[col] = row[col] ?? ''
+              fullRow[col] = col in row ? row[col] : ''
             }
             return fullRow
           })
@@ -405,12 +353,12 @@ export const createExport = async (args: CreateExportArgs) => {
 
           this.push(encoder.encode(csvString))
 
-          if (exportHooks?.after && batchRowsToWrite.length > 0) {
+          if (exportHooks?.after && csvResult.rows.length > 0) {
             await exportHooks.after({
               batchNumber: streamBatchNumber,
-              data: batchRowsToWrite,
+              data: csvResult.rows,
               format,
-              originalData: originalDocs,
+              originalData: result.docs as Record<string, unknown>[],
               req,
               totalBatches,
             })
