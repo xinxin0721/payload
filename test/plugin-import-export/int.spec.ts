@@ -4848,6 +4848,111 @@ describe('@payloadcms/plugin-import-export', () => {
         })
       })
 
+      it('should import valid rows and report bad rows with original CSV row numbers', async () => {
+        const timestamp = Date.now()
+        const existingId = `per-row-existing-${timestamp}`
+
+        // Pre-create a document so the duplicate ID in row 2 causes a creation error
+        await payload.create({
+          collection: 'custom-id-pages',
+          data: {
+            id: existingId,
+            title: 'Pre-existing for per-row test',
+          },
+        })
+
+        // CSV: 3 data rows
+        // Row 1 (CSV line 2): valid - new ID
+        // Row 2 (CSV line 3): invalid - duplicate ID (already exists)
+        // Row 3 (CSV line 4): valid - new ID
+        const csvContent =
+          'id,title\n' +
+          `"per-row-valid-1-${timestamp}","Valid Row 1"\n` +
+          `"${existingId}","Duplicate ID Row"\n` +
+          `"per-row-valid-2-${timestamp}","Valid Row 2"`
+
+        const csvBuffer = Buffer.from(csvContent)
+
+        let importDoc = await payload.create({
+          collection: 'imports',
+          user,
+          data: {
+            collectionSlug: 'custom-id-pages',
+            importMode: 'create',
+          },
+          file: {
+            data: csvBuffer,
+            mimetype: 'text/csv',
+            name: 'per-row-error-test.csv',
+            size: csvBuffer.length,
+          },
+        })
+
+        await payload.jobs.run()
+
+        importDoc = await payload.findByID({
+          collection: 'imports',
+          id: importDoc.id,
+        })
+
+        // Verify partial status: 2 imported, 1 error
+        expect(importDoc.status).toBe('partial')
+        expect(importDoc.summary?.imported).toBe(2)
+        expect(importDoc.summary?.issues).toBe(1)
+        expect(importDoc.summary?.total).toBe(3)
+
+        // Verify error has correct CSV row number (line 3 = header + 2nd data row)
+        if (importDoc.summary?.issueDetails && Array.isArray(importDoc.summary.issueDetails)) {
+          const issues = importDoc.summary.issueDetails as Array<{
+            data: Record<string, unknown>
+            error: string
+            row: number
+          }>
+          // eslint-disable-next-line vitest/no-conditional-expect
+          expect(issues).toHaveLength(1)
+          // eslint-disable-next-line vitest/no-conditional-expect
+          expect(issues[0]?.row).toBe(3)
+          // eslint-disable-next-line vitest/no-conditional-expect
+          expect(issues[0]?.data?.id).toBe(existingId)
+        }
+
+        // Verify valid rows were actually created in the database
+        const validRow1 = await payload.find({
+          collection: 'custom-id-pages',
+          overrideAccess: true,
+          where: {
+            id: { equals: `per-row-valid-1-${timestamp}` },
+          },
+        })
+        const validRow2 = await payload.find({
+          collection: 'custom-id-pages',
+          overrideAccess: true,
+          where: {
+            id: { equals: `per-row-valid-2-${timestamp}` },
+          },
+        })
+
+        expect(validRow1.docs).toHaveLength(1)
+        expect(validRow1.docs[0]?.title).toBe('Valid Row 1')
+
+        expect(validRow2.docs).toHaveLength(1)
+        expect(validRow2.docs[0]?.title).toBe('Valid Row 2')
+
+        // Cleanup
+        await payload.delete({
+          collection: 'custom-id-pages',
+          where: {
+            id: {
+              in: [
+                existingId,
+                `per-row-valid-1-${timestamp}`,
+                `per-row-valid-2-${timestamp}`,
+              ],
+            },
+          },
+        })
+      })
+
       it('should handle batch processing with localized fields', async () => {
         const rows = ['title,localized_en,localized_es']
         for (let i = 0; i < 150; i++) {
