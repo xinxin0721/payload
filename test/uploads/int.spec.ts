@@ -1381,31 +1381,18 @@ describe('Collections - Uploads', () => {
       const diskFile = path.join(staticDir, doc.filename)
       await fsPromises.unlink(diskFile)
 
-      // Also delete size files
-      if (doc.sizes) {
-        for (const sizeData of Object.values(doc.sizes)) {
-          if (sizeData?.filename) {
-            const sizePath = path.join(staticDir, sizeData.filename)
-            try {
-              await fsPromises.unlink(sizePath)
-            } catch {
-              // size file may not exist
-            }
-          }
-        }
-      }
-
-      // Attempt focalPoint update — should fail because the file no longer exists on disk
-      await expect(
-        payload.update({
-          collection: focalOnlySlug,
-          id: doc.id,
-          data: {
-            focalX: 90,
-            focalY: 10,
+      // Attempt focalPoint update via REST API with uploadEdits query param.
+      // Body must include filename/url so generateFileData tries to re-read the file.
+      const response = await restClient.PATCH(`/${focalOnlySlug}/${doc.id}`, {
+        body: JSON.stringify({ filename: doc.filename, url: doc.url }),
+        query: {
+          uploadEdits: {
+            focalPoint: { x: 90, y: 10 },
           },
-        }),
-      ).rejects.toThrow()
+        },
+      })
+
+      expect(response.status).not.toBe(200)
 
       // Re-fetch the document and verify old data is preserved
       const refetched = await payload.findByID({
@@ -1438,31 +1425,17 @@ describe('Collections - Uploads', () => {
       const diskFile = path.join(staticDir, doc.filename)
       await fsPromises.unlink(diskFile)
 
-      // Also delete size files
-      if (doc.sizes) {
-        for (const sizeData of Object.values(doc.sizes)) {
-          if (sizeData?.filename) {
-            const sizePath = path.join(staticDir, sizeData.filename)
-            try {
-              await fsPromises.unlink(sizePath)
-            } catch {
-              // size file may not exist
-            }
-          }
-        }
-      }
-
-      // Attempt focalPoint update — should fail
-      await expect(
-        payload.update({
-          collection: focalOnlySlug,
-          id: doc.id,
-          data: {
-            focalX: 80,
-            focalY: 20,
+      // Attempt focalPoint update via REST API — should fail
+      const response = await restClient.PATCH(`/${focalOnlySlug}/${doc.id}`, {
+        body: JSON.stringify({ filename: doc.filename, url: doc.url }),
+        query: {
+          uploadEdits: {
+            focalPoint: { x: 80, y: 20 },
           },
-        }),
-      ).rejects.toThrow()
+        },
+      })
+
+      expect(response.status).not.toBe(200)
 
       // Now do a valid update with a real new file
       const newFile = await getFileByPath(filePath)
@@ -1513,17 +1486,17 @@ describe('Collections - Uploads', () => {
       const diskFile = path.join(staticDir, doc.filename)
       await fsPromises.writeFile(diskFile, Buffer.from('not a valid image'))
 
-      // Attempt focalPoint update — should fail because the file content is invalid for sharp
-      await expect(
-        payload.update({
-          collection: focalOnlySlug,
-          id: doc.id,
-          data: {
-            focalX: 75,
-            focalY: 25,
+      // Attempt focalPoint update via REST API — should fail because file content is invalid
+      const response = await restClient.PATCH(`/${focalOnlySlug}/${doc.id}`, {
+        body: JSON.stringify({ filename: doc.filename, url: doc.url }),
+        query: {
+          uploadEdits: {
+            focalPoint: { x: 75, y: 25 },
           },
-        }),
-      ).rejects.toThrow()
+        },
+      })
+
+      expect(response.status).not.toBe(200)
 
       // Re-fetch document and verify old data is preserved
       const refetched = await payload.findByID({
