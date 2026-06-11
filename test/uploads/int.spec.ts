@@ -3,6 +3,7 @@ import type { CollectionSlug, Payload, PayloadRequest } from 'payload'
 
 import { randomUUID } from 'crypto'
 import fs from 'fs'
+import fsPromises from 'fs/promises'
 import { createServer } from 'http'
 import os from 'os'
 import path from 'path'
@@ -1355,6 +1356,189 @@ describe('Collections - Uploads', () => {
       expect(doc.focalY).toEqual(50)
 
       await payload.delete({ collection: focalNoSizesSlug, id: doc.id })
+    })
+  })
+
+  describe('reprocess rollback', () => {
+    it('should preserve old document data when focalPoint reprocessing fails', async () => {
+      const filePath = path.resolve(dirname, './image.png')
+      const file = await getFileByPath(filePath)
+      file.name = 'rollback-focal.png'
+
+      const doc = await payload.create({
+        collection: focalOnlySlug,
+        data: {},
+        file,
+      })
+
+      const originalFilename = doc.filename
+      const originalFocalX = doc.focalX
+      const originalFocalY = doc.focalY
+      const originalSizes = doc.sizes
+
+      // Delete the file from disk to force getFileByPath to fail during reprocessing
+      const staticDir = path.resolve(dirname, './focal-only')
+      const diskFile = path.join(staticDir, doc.filename)
+      await fsPromises.unlink(diskFile)
+
+      // Also delete size files
+      if (doc.sizes) {
+        for (const sizeData of Object.values(doc.sizes)) {
+          if (sizeData?.filename) {
+            const sizePath = path.join(staticDir, sizeData.filename)
+            try {
+              await fsPromises.unlink(sizePath)
+            } catch {
+              // size file may not exist
+            }
+          }
+        }
+      }
+
+      // Attempt focalPoint update — should fail because the file no longer exists on disk
+      await expect(
+        payload.update({
+          collection: focalOnlySlug,
+          id: doc.id,
+          data: {
+            focalX: 90,
+            focalY: 10,
+          },
+        }),
+      ).rejects.toThrow()
+
+      // Re-fetch the document and verify old data is preserved
+      const refetched = await payload.findByID({
+        collection: focalOnlySlug,
+        id: doc.id,
+      })
+
+      expect(refetched.filename).toEqual(originalFilename)
+      expect(refetched.focalX).toEqual(originalFocalX)
+      expect(refetched.focalY).toEqual(originalFocalY)
+      expect(refetched.sizes).toEqual(originalSizes)
+
+      // Cleanup
+      await payload.delete({ collection: focalOnlySlug, id: doc.id })
+    })
+
+    it('should allow valid upload after a failed reprocessing attempt', async () => {
+      const filePath = path.resolve(dirname, './image.png')
+      const file = await getFileByPath(filePath)
+      file.name = 'rollback-recover.png'
+
+      const doc = await payload.create({
+        collection: focalOnlySlug,
+        data: {},
+        file,
+      })
+
+      // Delete the file from disk to force reprocessing failure
+      const staticDir = path.resolve(dirname, './focal-only')
+      const diskFile = path.join(staticDir, doc.filename)
+      await fsPromises.unlink(diskFile)
+
+      // Also delete size files
+      if (doc.sizes) {
+        for (const sizeData of Object.values(doc.sizes)) {
+          if (sizeData?.filename) {
+            const sizePath = path.join(staticDir, sizeData.filename)
+            try {
+              await fsPromises.unlink(sizePath)
+            } catch {
+              // size file may not exist
+            }
+          }
+        }
+      }
+
+      // Attempt focalPoint update — should fail
+      await expect(
+        payload.update({
+          collection: focalOnlySlug,
+          id: doc.id,
+          data: {
+            focalX: 80,
+            focalY: 20,
+          },
+        }),
+      ).rejects.toThrow()
+
+      // Now do a valid update with a real new file
+      const newFile = await getFileByPath(filePath)
+      newFile.name = 'rollback-recover.png'
+
+      const updated = await payload.update({
+        collection: focalOnlySlug,
+        id: doc.id,
+        data: {},
+        file: newFile,
+      })
+
+      // Verify the document was successfully updated with new file data
+      expect(updated.filename).toBeTruthy()
+      expect(updated.mimeType).toEqual('image/png')
+
+      // Verify the new file exists on disk
+      const newDiskFile = path.join(staticDir, updated.filename)
+      const exists = await fsPromises
+        .stat(newDiskFile)
+        .then(() => true)
+        .catch(() => false)
+      expect(exists).toBe(true)
+
+      // Cleanup
+      await payload.delete({ collection: focalOnlySlug, id: doc.id })
+    })
+
+    it('should preserve old document data when reprocessing fails due to corrupted file', async () => {
+      const filePath = path.resolve(dirname, './image.png')
+      const file = await getFileByPath(filePath)
+      file.name = 'rollback-corrupt.png'
+
+      const doc = await payload.create({
+        collection: focalOnlySlug,
+        data: {},
+        file,
+      })
+
+      const originalFilename = doc.filename
+      const originalWidth = doc.width
+      const originalHeight = doc.height
+      const originalFocalX = doc.focalX
+      const originalFocalY = doc.focalY
+
+      // Replace the file on disk with invalid data to cause sharp to fail during reprocessing
+      const staticDir = path.resolve(dirname, './focal-only')
+      const diskFile = path.join(staticDir, doc.filename)
+      await fsPromises.writeFile(diskFile, Buffer.from('not a valid image'))
+
+      // Attempt focalPoint update — should fail because the file content is invalid for sharp
+      await expect(
+        payload.update({
+          collection: focalOnlySlug,
+          id: doc.id,
+          data: {
+            focalX: 75,
+            focalY: 25,
+          },
+        }),
+      ).rejects.toThrow()
+
+      // Re-fetch document and verify old data is preserved
+      const refetched = await payload.findByID({
+        collection: focalOnlySlug,
+        id: doc.id,
+      })
+
+      expect(refetched.filename).toEqual(originalFilename)
+      expect(refetched.width).toEqual(originalWidth)
+      expect(refetched.height).toEqual(originalHeight)
+      expect(refetched.focalX).toEqual(originalFocalX)
+      expect(refetched.focalY).toEqual(originalFocalY)
+
+      // Cleanup
+      await payload.delete({ collection: focalOnlySlug, id: doc.id })
     })
   })
 
