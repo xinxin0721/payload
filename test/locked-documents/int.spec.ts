@@ -707,6 +707,7 @@ describe('Locked documents', () => {
       },
       id: newPost.id,
       overrideLock: false,
+      user,
     })
 
     expect(updated.text).toEqual('updated by owner')
@@ -741,6 +742,7 @@ describe('Locked documents', () => {
       collection: postsSlug,
       id: newPost.id,
       overrideLock: false,
+      user,
     })
 
     const findResult = await payload.find({
